@@ -1,15 +1,22 @@
 {
   "name": "VaultKey-S3",
   "version": "1.2.2",
-  "home_assistant_domain": "",
-  "new_install_prompt_erase": false,
+  "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "firmware/vaultkey-s3-v1.2.2-merged.bin",
+          "path": "firmware/bootloader.bin",
           "offset": 0
+        },
+        {
+          "path": "firmware/partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "firmware/vaultkey-s3-v1.2.2-app.bin",
+          "offset": 65536
         }
       ]
     }

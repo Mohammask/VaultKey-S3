@@ -58,7 +58,7 @@
 
 ## Quick Start
 
-1. **Flash firmware:** Open the [**1-Click Web Flasher**](https://mohammask.github.io/VaultKey-S3/), hold `BOOT`, plug in your ESP32-S3 SuperMini, and click **Install VaultKey-S3**.
+1. **Flash firmware:** Open the [**1-Click Web Flasher**](https://mohammask.github.io/VaultKey-S3/), hold `BOOT`, plug in your ESP32-S3 SuperMini, and click **Install VaultKey-S3**. When updating an existing dongle, leave **Erase device** unchecked to preserve `nvs` and `vault` data (export a `.vkbk` backup first as good practice). For fresh/blank boards, `vaultkey-s3-v1.2.2-merged.bin` can be flashed manually at `0x0`; to update an existing board via `esptool`, flash only the app binary at `0x10000`.
 2. **Install Android app:** Download `app-release.apk` from [**GitHub Releases**](https://github.com/Mohammask/VaultKey-S3/releases/latest) and verify it against `SHA256SUMS.txt`.
 3. **Initialize vault:** Connect via **Bluetooth LE** or **USB-OTG**, set a strong Master Password, and optionally set a FIDO2 PIN under **Passkeys**.
 

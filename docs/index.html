@@ -201,7 +201,10 @@
         </span>
       </esp-web-install-button>
       <p class="note">
-        Writes bootloader (<code>0x0</code>), partition table (<code>0x8000</code>), and app (<code>0x10000</code>). Vault partition (<code>0x300000</code>) is untouched.
+        Writes bootloader (<code>0x0</code>), partition table (<code>0x8000</code>), and app (<code>0x10000</code>) only — leaving <code>nvs</code> (<code>0x9000</code>), <code>phy_init</code> (<code>0xF000</code>), and <code>vault</code> (<code>0x300000</code>) untouched.
+      </p>
+      <p class="note">
+        <strong>Updating?</strong> Leave <em>Erase device</em> unchecked to keep your passwords, 2FA seeds, and Passkeys (check it only for a factory wipe). Export a <code>.vkbk</code> backup in the app before major updates.
       </p>
     </div>
 
