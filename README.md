@@ -112,7 +112,7 @@ VaultKey-S3/
 
 ## Credits
 
-Inspired by Dr. Maker's ESP32 password manager concept.
+Inspired by Dr. Maker's [DrPasswords](https://github.com/drmakerr/DrPasswords) concept.
 
 ## License
 
