@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ESP32-S3 VaultKey-S3 USB Vendor Bulk Composite Device (PROTOCOL.md Section 1.2) -->
+    <!-- VID 0x303A (12346) = Espressif, PID 0x4005 (16389) = VaultKey-S3 Dev PID -->
+    <usb-device vendor-id="12346" product-id="16389" />
+</resources>

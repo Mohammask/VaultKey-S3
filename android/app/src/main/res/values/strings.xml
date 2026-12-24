@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">VaultKey-S3</string>
+    <string name="autofill_service_label">VaultKey-S3 Hardware Vault</string>
+    <string name="autofill_unlock_title">Unlock VaultKey-S3</string>
+    <string name="autofill_unlock_subtitle">Tap to connect and unlock your dongle</string>
+    <string name="usb_device_attached">VaultKey-S3 USB dongle detected</string>
+    <string name="clipboard_cleared">Clipboard cleared for security</string>
+    <string name="pc_layout_reminder">PC keyboard: EN (US)</string>
+    <string name="biometric_prompt_title">Quick-Unlock VaultKey-S3</string>
+    <string name="biometric_prompt_subtitle">Authenticate to unwrap your master unlock key</string>
+    <string name="biometric_prompt_negative">Use Master Password</string>
+</resources>

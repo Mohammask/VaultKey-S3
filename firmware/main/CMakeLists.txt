@@ -1,0 +1,29 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "src/vk_x25519.c"
+        "src/vk_crypto.c"
+        "src/vk_storage.c"
+        "src/vk_totp.c"
+        "src/vk_hid_keyboard.c"
+        "src/vk_usb.c"
+        "src/vk_cbor.c"
+        "src/vk_fido_store.c"
+        "src/vk_ctap2.c"
+        "src/vk_ctaphid.c"
+        "src/vk_ble.c"
+        "src/vk_ux.c"
+        "src/vk_cmd_handler.c"
+    INCLUDE_DIRS
+        "."
+        "include"
+    PRIV_REQUIRES
+        nvs_flash
+        bt
+        mbedtls
+        driver
+        esp_timer
+        esp_psram
+        esp_hw_support
+        esp_system
+)

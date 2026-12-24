@@ -1,0 +1,73 @@
+menu "VaultKey-S3 Board & Security Configuration"
+
+    choice VAULTKEY_LED_TYPE
+        prompt "Onboard Status LED Type"
+        default VAULTKEY_LED_TYPE_WS2812
+        help
+            Select whether your ESP32-S3 SuperMini variant uses an addressable
+            WS2812 RGB LED (common on GPIO 48) or a standard single-color GPIO LED.
+
+        config VAULTKEY_LED_TYPE_WS2812
+            bool "WS2812 Addressable RGB LED (RMT)"
+        config VAULTKEY_LED_TYPE_GPIO
+            bool "Standard Single-Color GPIO LED"
+    endchoice
+
+    config VAULTKEY_LED_GPIO
+        int "Onboard LED GPIO Pin"
+        range 0 48
+        default 48
+        help
+            GPIO connected to the onboard LED (GPIO 48 on most ESP32-S3 SuperMini clones).
+
+    config VAULTKEY_LED_GPIO_ACTIVE_LOW
+        bool "Single-Color LED is Active-Low"
+        depends on VAULTKEY_LED_TYPE_GPIO
+        default n
+        help
+            Enable if driving the LED pin LOW turns the LED on.
+
+    config VAULTKEY_LED_BRIGHTNESS
+        int "WS2812 LED Brightness (1-255)"
+        depends on VAULTKEY_LED_TYPE_WS2812
+        range 1 255
+        default 24
+        help
+            Brightness cap for the WS2812 RGB LED (kept low by default to avoid glare).
+
+    config VAULTKEY_BOOT_BUTTON_GPIO
+        int "BOOT / User Presence Button GPIO Pin"
+        range 0 48
+        default 0
+        help
+            GPIO connected to the physical BOOT tactile button (GPIO 0, active-low).
+
+    config VAULTKEY_AUTO_LOCK_SEC
+        int "Vault Auto-Lock Inactivity Timeout (seconds)"
+        range 30 3600
+        default 300
+        help
+            Inactivity timeout after which VEK is zeroized from SRAM (default 300s / 5 min).
+
+    config VAULTKEY_TOUCH_TIMEOUT_MS
+        int "User Presence BOOT Touch Timeout (ms)"
+        range 3000 30000
+        default 10000
+        help
+            Timeout waiting for physical BOOT press during FIDO2 or opt-in Auto-Type confirmation.
+
+    config VAULTKEY_REQUIRE_TOUCH_AUTOTYPE
+        bool "Require physical BOOT press for PC Auto-Type by default"
+        default n
+        help
+            When disabled (default), authenticated Auto-Type commands execute immediately
+            unless the client explicitly sets "require_touch": true.
+            FIDO2/Passkeys always use physical BOOT confirmation independently.
+
+    config VAULTKEY_DEVICE_NAME_PREFIX
+        string "BLE Device Name Prefix"
+        default "VaultKey"
+        help
+            Prefix used for BLE GAP/advertising name (e.g. VaultKey-XXXX).
+
+endmenu

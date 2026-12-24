@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist shield outline centered inside 66dp adaptive safe zone -->
+    <path
+        android:pathData="M54,25.5 L75.5,33.5 L75.5,52.5 C75.5,66.2 66.2,76.8 54,82.5 C41.8,76.8 32.5,66.2 32.5,52.5 L32.5,33.5 Z"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="76"
+                android:endY="82"
+                android:startX="32"
+                android:startY="26"
+                android:type="linear">
+                <item android:color="#FF10B981" android:offset="0.0" />
+                <item android:color="#FF06B6D4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimalist key ring bow -->
+    <path
+        android:pathData="M53.6,40.0 A6.2,6.2 0 1,1 53.59,40.0 Z"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.7">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="61"
+                android:endY="69"
+                android:startX="46"
+                android:startY="40"
+                android:type="linear">
+                <item android:color="#FF10B981" android:offset="0.0" />
+                <item android:color="#FF06B6D4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Vertical key shaft -->
+    <path
+        android:pathData="M53.6,52.4 L53.6,68.8"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.7">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="61"
+                android:endY="69"
+                android:startX="46"
+                android:startY="40"
+                android:type="linear">
+                <item android:color="#FF10B981" android:offset="0.0" />
+                <item android:color="#FF06B6D4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Precision key teeth -->
+    <path
+        android:pathData="M53.6,59.6 L60.5,59.6 M53.6,65.2 L58.2,65.2"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="61"
+                android:endY="69"
+                android:startX="46"
+                android:startY="40"
+                android:type="linear">
+                <item android:color="#FF10B981" android:offset="0.0" />
+                <item android:color="#FF06B6D4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

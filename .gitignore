@@ -1,0 +1,41 @@
+# ESP-IDF build & local config artifacts
+# Keep firmware/sdkconfig.defaults and firmware/partitions.csv tracked
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+
+# Android build, IDE & signing artifacts
+android/.gradle/
+android/.idea/
+android/.kotlin/
+android/local.properties
+android/build/
+android/app/build/
+android/**/build/
+android/captures/
+android/.externalNativeBuild/
+android/.cxx/
+android/.android-preview/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+debug.keystore
+.env
+
+# Encrypted vault backups & temporary files
+*.vkbk
+*.vkbackup
+*.bak
+*.tmp
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+*.iml

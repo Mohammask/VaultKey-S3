@@ -1,0 +1,50 @@
+#pragma once
+
+#include "sdkconfig.h"
+
+/* Hardware pin defaults for ESP32-S3 SuperMini (ESP32-S3FH4R2), configurable via menuconfig */
+#ifdef CONFIG_VAULTKEY_LED_GPIO
+#define VK_BOARD_LED_GPIO           CONFIG_VAULTKEY_LED_GPIO
+#else
+#define VK_BOARD_LED_GPIO           48
+#endif
+
+#ifdef CONFIG_VAULTKEY_LED_BRIGHTNESS
+#define VK_BOARD_LED_BRIGHTNESS     CONFIG_VAULTKEY_LED_BRIGHTNESS
+#else
+#define VK_BOARD_LED_BRIGHTNESS     24
+#endif
+
+#ifdef CONFIG_VAULTKEY_BOOT_BUTTON_GPIO
+#define VK_BOARD_BOOT_BTN_GPIO      CONFIG_VAULTKEY_BOOT_BUTTON_GPIO
+#else
+#define VK_BOARD_BOOT_BTN_GPIO      0
+#endif
+
+#ifdef CONFIG_VAULTKEY_AUTO_LOCK_SEC
+#define VK_AUTO_LOCK_TIMEOUT_SEC    CONFIG_VAULTKEY_AUTO_LOCK_SEC
+#else
+#define VK_AUTO_LOCK_TIMEOUT_SEC    300
+#endif
+
+#ifdef CONFIG_VAULTKEY_TOUCH_TIMEOUT_MS
+#define VK_TOUCH_TIMEOUT_MS         CONFIG_VAULTKEY_TOUCH_TIMEOUT_MS
+#else
+#define VK_TOUCH_TIMEOUT_MS         10000
+#endif
+
+#ifdef CONFIG_VAULTKEY_REQUIRE_TOUCH_AUTOTYPE
+#define VK_REQUIRE_TOUCH_AUTOTYPE_DEFAULT  1
+#else
+#define VK_REQUIRE_TOUCH_AUTOTYPE_DEFAULT  0
+#endif
+
+#ifdef CONFIG_VAULTKEY_DEVICE_NAME_PREFIX
+#define VK_BLE_NAME_PREFIX          CONFIG_VAULTKEY_DEVICE_NAME_PREFIX
+#else
+#define VK_BLE_NAME_PREFIX          "VaultKey"
+#endif
+
+/* Native USB-OTG pins on ESP32-S3 (fixed in silicon: GPIO 19 = D-, GPIO 20 = D+) */
+#define VK_USB_DN_GPIO              19
+#define VK_USB_DP_GPIO              20
