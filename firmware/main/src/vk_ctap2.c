@@ -107,6 +107,7 @@ static size_t s_next_total = 0;
 static size_t s_next_idx = 0;
 static uint8_t s_next_cdh[32];
 static uint8_t s_next_uv = 0;
+static bool s_next_include_user = true;
 static int64_t s_next_deadline_us = 0;
 
 static void clear_next_assertions(void)
@@ -671,6 +672,44 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
     return out_len;
 }
 
+static bool parse_make_cred_options(vk_cbor_dec_t *d, bool *out_rk, bool *out_uv,
+                                    uint8_t *out_err, const char **out_detail)
+{
+    size_t om = 0;
+    if (!vk_cbor_dec_enter_map(d, &om)) {
+        *out_err = CTAP2_ERR_INVALID_CBOR;
+        *out_detail = "opt";
+        return false;
+    }
+    for (size_t j = 0; j < om; j++) {
+        const char *k = NULL;
+        size_t kl = 0;
+        bool bv = false;
+        if (!vk_cbor_dec_text(d, &k, &kl) || !vk_cbor_dec_bool(d, &bv)) {
+            *out_err = CTAP2_ERR_INVALID_CBOR;
+            *out_detail = "opt_kv";
+            return false;
+        }
+        if (kl == 2 && memcmp(k, "rk", 2) == 0) {
+            *out_rk = bv;
+        } else if (kl == 2 && memcmp(k, "uv", 2) == 0) {
+            *out_uv = bv;
+        } else if (kl == 2 && memcmp(k, "up", 2) == 0) {
+            /* Some clients send "up": true in MakeCredential; only reject explicit false */
+            if (!bv) {
+                *out_err = CTAP2_ERR_INVALID_OPTION;
+                *out_detail = "opt_up";
+                return false;
+            }
+        } else if (bv) {
+            *out_err = CTAP2_ERR_UNSUPPORTED_OPTION;
+            *out_detail = "opt_unk";
+            return false;
+        }
+    }
+    return true;
+}
+
 static size_t handle_make_credential(const uint8_t *params, size_t params_len,
                                      uint8_t *rsp, size_t rsp_cap,
                                      volatile bool *cancel_flag,
@@ -770,23 +809,10 @@ static size_t handle_make_credential(const uint8_t *params, size_t params_len,
             }
             break;
         case 0x07: { /* options */
-            size_t om = 0;
-            if (!vk_cbor_dec_enter_map(&d, &om)) return status_traced(rsp, "MKCRED", CTAP2_ERR_INVALID_CBOR, "opt");
-            for (size_t j = 0; j < om; j++) {
-                const char *k = NULL;
-                size_t kl = 0;
-                bool bv = false;
-                if (!vk_cbor_dec_text(&d, &k, &kl) || !vk_cbor_dec_bool(&d, &bv)) {
-                    return status_traced(rsp, "MKCRED", CTAP2_ERR_INVALID_CBOR, "opt_kv");
-                }
-                if (kl == 2 && memcmp(k, "rk", 2) == 0) opt_rk = bv;
-                else if (kl == 2 && memcmp(k, "uv", 2) == 0) opt_uv = bv;
-                else if (kl == 2 && memcmp(k, "up", 2) == 0) {
-                    /* Android GmsCore may send "up": true in MakeCredential; only reject false */
-                    if (!bv) return status_traced(rsp, "MKCRED", CTAP2_ERR_INVALID_OPTION, "opt_up");
-                } else if (bv) {
-                    return status_traced(rsp, "MKCRED", CTAP2_ERR_UNSUPPORTED_OPTION, "opt_unk");
-                }
+            uint8_t opt_err = CTAP2_ERR_INVALID_CBOR;
+            const char *opt_detail = "opt";
+            if (!parse_make_cred_options(&d, &opt_rk, &opt_uv, &opt_err, &opt_detail)) {
+                return status_traced(rsp, "MKCRED", opt_err, opt_detail);
             }
             break;
         }
@@ -868,14 +894,14 @@ static size_t handle_make_credential(const uint8_t *params, size_t params_len,
     /* Enforce excludeList after UP check per CTAP2 spec */
     for (size_t i = 0; i < exclude_count; i++) {
         if (vk_fido_store_find_by_cred_id(rp_id_hash, exclude_list[i].id, exclude_list[i].len, NULL)) {
-            return status_only(rsp, CTAP2_ERR_CREDENTIAL_EXCLUDED);
+            return status_traced(rsp, "MKCRED", CTAP2_ERR_CREDENTIAL_EXCLUDED, "excl");
         }
     }
 
     uint8_t priv[32];
     uint8_t pub[65];
     if (vk_crypto_p256_keypair(priv, pub) != ESP_OK) {
-        return status_only(rsp, CTAP2_ERR_PROCESSING);
+        return status_traced(rsp, "MKCRED", CTAP2_ERR_PROCESSING, "key_err");
     }
 
     vk_passkey_record_t rec = {0};
@@ -893,21 +919,23 @@ static size_t handle_make_credential(const uint8_t *params, size_t params_len,
     rec.sign_count = 0;
     rec.created_at = (int64_t)time(NULL);
 
-    esp_err_t serr = ESP_OK;
-    if (opt_rk) {
-        vk_crypto_random(rec.cred_id, VK_FIDO_CRED_ID_LEN);
-        rec.cred_id_len = VK_FIDO_CRED_ID_LEN;
-        uint32_t new_id = 0;
-        serr = vk_fido_store_save_discoverable(&rec, &new_id);
-    } else {
-        rec.cred_id_len = VK_FIDO_NONDISC_CRED_LEN;
-        serr = vk_fido_store_wrap_nondisc_cred(priv, rp_id_hash, rec.cred_id);
-    }
+    /*
+     * Persist BOTH discoverable (rk=true) and non-discoverable (rk=false / omitted) credentials
+     * encrypted under FIDO_KEY in /vault/passkeys.bin so security keys registered from desktop
+     * apps (e.g. Discord) remain visible, manageable, and backed up with the vault.
+     * Legacy 92-byte stateless wrapped credential IDs remain accepted on GetAssertion/excludeList.
+     */
+    vk_crypto_random(rec.cred_id, VK_FIDO_CRED_ID_LEN);
+    rec.cred_id_len = VK_FIDO_CRED_ID_LEN;
+    uint32_t new_id = 0;
+    esp_err_t serr = vk_fido_store_save_discoverable(&rec, &new_id);
     vk_crypto_zeroize(priv, sizeof(priv));
     vk_crypto_zeroize(rec.priv_key, sizeof(rec.priv_key));
 
     if (serr != ESP_OK) {
-        return status_only(rsp, (serr == ESP_ERR_NO_MEM) ? CTAP2_ERR_KEY_STORE_FULL : CTAP2_ERR_PROCESSING);
+        return status_traced(rsp, "MKCRED",
+                             (serr == ESP_ERR_NO_MEM) ? CTAP2_ERR_KEY_STORE_FULL : CTAP2_ERR_PROCESSING,
+                             (serr == ESP_ERR_NO_MEM) ? "full" : "save_err");
     }
 
     /* Build CBOR COSE_Key */
@@ -952,7 +980,9 @@ static size_t handle_make_credential(const uint8_t *params, size_t params_len,
     if (e.overflow) {
         return status_traced(rsp, "MKCRED", CTAP2_ERR_PROCESSING, "ovf");
     }
-    vk_ctap2_trace_record("MKCRED", CTAP2_OK, uv_verified ? "ok_uv" : "ok");
+    vk_ctap2_trace_record("MKCRED", CTAP2_OK,
+                          opt_rk ? (uv_verified ? "rk1_uv" : "rk1")
+                                 : (uv_verified ? "rk0_uv" : "rk0"));
     rsp[0] = CTAP2_OK;
     return 1 + e.len;
 }
@@ -962,6 +992,7 @@ static size_t build_assertion_response(const vk_passkey_record_t *rec,
                                        uint8_t flags,
                                        uint32_t new_sc,
                                        size_t total_matches,
+                                       bool include_user,
                                        uint8_t *rsp, size_t rsp_cap)
 {
     uint8_t to_sign[37 + 32];
@@ -982,8 +1013,9 @@ static size_t build_assertion_response(const vk_passkey_record_t *rec,
         return status_only(rsp, CTAP2_ERR_PROCESSING);
     }
 
+    bool emit_user = include_user && (rec->user_id_len > 0 || rec->user_name[0] || rec->user_display_name[0]);
     size_t map_items = 3;
-    if (rec->is_discoverable) map_items++;
+    if (emit_user) map_items++;
     if (total_matches > 1) map_items++;
 
     vk_cbor_enc_t e;
@@ -1006,8 +1038,8 @@ static size_t build_assertion_response(const vk_passkey_record_t *rec,
     vk_cbor_enc_uint(&e, 0x03);
     vk_cbor_enc_bytes(&e, der_sig, der_len);
 
-    /* 0x04: user (for discoverable credentials) */
-    if (rec->is_discoverable) {
+    /* 0x04: user (for discoverable / empty-allowList assertions) */
+    if (emit_user) {
         vk_cbor_enc_uint(&e, 0x04);
         size_t ucount = 1;
         if (rec->user_name[0]) ucount++;
@@ -1144,10 +1176,12 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
     }
 
     if (!vk_fido_store_is_key_unlocked()) {
+        char lk_detail[16];
+        snprintf(lk_detail, sizeof(lk_detail), "lk_al%u", (unsigned)allow_count);
         return status_traced(rsp, "GETASS",
                              pin_set ? ((vk_fido_store_get_pin_retries() == 0) ? CTAP2_ERR_PIN_BLOCKED : CTAP2_ERR_PIN_REQUIRED)
                                      : CTAP2_ERR_OPERATION_DENIED,
-                             "locked");
+                             lk_detail);
     }
 
     uint8_t rp_id_hash[32];
@@ -1167,16 +1201,21 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
     }
 
     if (match_count == 0) {
+        char nc_detail[16];
+        snprintf(nc_detail, sizeof(nc_detail), "al%u_no", (unsigned)allow_count);
         vk_crypto_zeroize(matches, sizeof(matches));
-        return status_traced(rsp, "GETASS", CTAP2_ERR_NO_CREDENTIALS, "nocred");
+        return status_traced(rsp, "GETASS", CTAP2_ERR_NO_CREDENTIALS, nc_detail);
     }
+
+    /* Return user metadata whenever matched via empty allowList (passkey login) or marked discoverable */
+    bool include_user = (allow_count == 0) || matches[0].is_discoverable;
 
     /* Silent probe (up: false) succeeds only if credential matched without prompting or bumping signCount */
     if (!opt_up) {
         uint8_t flags = (uint8_t)(uv_verified ? CTAP2_FLAG_UV : 0u);
-        size_t n = build_assertion_response(&matches[0], cdh, flags, matches[0].sign_count, 1, rsp, rsp_cap);
+        size_t n = build_assertion_response(&matches[0], cdh, flags, matches[0].sign_count, 1, include_user, rsp, rsp_cap);
+        vk_ctap2_trace_record("GETASS", rsp[0], matches[0].is_discoverable ? "sil_rk" : "sil_nd");
         vk_crypto_zeroize(matches, sizeof(matches));
-        vk_ctap2_trace_record("GETASS", rsp[0], "silent");
         return n;
     }
 
@@ -1202,8 +1241,12 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | (uv_verified ? CTAP2_FLAG_UV : 0u));
     uint32_t new_sc = 0;
     vk_fido_store_bump_sign_count(matches[0].id, matches[0].is_discoverable, &new_sc);
-    size_t out_len = build_assertion_response(&matches[0], cdh, flags, new_sc, match_count, rsp, rsp_cap);
-    vk_ctap2_trace_record("GETASS", rsp[0], uv_verified ? "ok_uv" : "ok");
+    size_t out_len = build_assertion_response(&matches[0], cdh, flags, new_sc, match_count, include_user, rsp, rsp_cap);
+    vk_ctap2_trace_record("GETASS", rsp[0],
+                          (rsp[0] != CTAP2_OK) ? "sig_err"
+                          : (matches[0].is_discoverable
+                                ? (uv_verified ? "ok_uv" : "ok")
+                                : (uv_verified ? "nd_uv" : "nd")));
 
     if (match_count > 1 && rsp[0] == CTAP2_OK) {
         memcpy(s_next_asserts, matches, match_count * sizeof(vk_passkey_record_t));
@@ -1211,6 +1254,7 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
         s_next_idx = 1;
         memcpy(s_next_cdh, cdh, 32);
         s_next_uv = uv_verified ? CTAP2_FLAG_UV : 0u;
+        s_next_include_user = include_user;
         s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
     }
 
@@ -1230,7 +1274,8 @@ static size_t handle_get_next_assertion(uint8_t *rsp, size_t rsp_cap)
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | s_next_uv);
     uint32_t new_sc = 0;
     vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc);
-    size_t out_len = build_assertion_response(rec, s_next_cdh, flags, new_sc, 1, rsp, rsp_cap);
+    size_t out_len = build_assertion_response(rec, s_next_cdh, flags, new_sc, 1,
+                                              s_next_include_user || rec->is_discoverable, rsp, rsp_cap);
     s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
     if (s_next_idx >= s_next_total) {
         clear_next_assertions();
@@ -1273,7 +1318,7 @@ static size_t handle_reset(uint8_t *rsp,
            : status_only(rsp, CTAP2_ERR_PROCESSING);
 }
 
-static void vk_ctap2_self_test(void)
+void vk_ctap2_self_test(void)
 {
     /* Verify canonical COSE_Key map key ordering: 1, 3, -1, -2, -3 (0x01, 0x03, 0x20, 0x21, 0x22) */
     uint8_t pub[65];
@@ -1378,23 +1423,149 @@ static void vk_ctap2_self_test(void)
         }
     }
     info_ok = info_ok && has_ext && opt_order_ok && has_transports && has_algos;
+    /* Non-destructive in-memory check for MakeCredential options (rk:true, rk:false, omitted) */
+    bool opt_parse_ok = true;
+    {
+        uint8_t obuf[32];
+        vk_cbor_enc_t oe;
+        vk_cbor_dec_t od;
+        bool rk = false, uv = false;
+        uint8_t oerr = 0;
+        const char *odet = NULL;
+
+        /* Case 1: {"rk": true, "up": true} */
+        vk_cbor_enc_init(&oe, obuf, sizeof(obuf));
+        vk_cbor_enc_map(&oe, 2);
+        vk_cbor_enc_text(&oe, "rk");
+        vk_cbor_enc_bool(&oe, true);
+        vk_cbor_enc_text(&oe, "up");
+        vk_cbor_enc_bool(&oe, true);
+        vk_cbor_dec_init(&od, obuf, oe.len);
+        opt_parse_ok = opt_parse_ok && parse_make_cred_options(&od, &rk, &uv, &oerr, &odet) && rk && !uv;
+
+        /* Case 2: {"up": true, "rk": true} (reversed key order) */
+        rk = false;
+        uv = false;
+        vk_cbor_enc_init(&oe, obuf, sizeof(obuf));
+        vk_cbor_enc_map(&oe, 2);
+        vk_cbor_enc_text(&oe, "up");
+        vk_cbor_enc_bool(&oe, true);
+        vk_cbor_enc_text(&oe, "rk");
+        vk_cbor_enc_bool(&oe, true);
+        vk_cbor_dec_init(&od, obuf, oe.len);
+        opt_parse_ok = opt_parse_ok && parse_make_cred_options(&od, &rk, &uv, &oerr, &odet) && rk && !uv;
+
+        /* Case 3: {"rk": false} */
+        rk = true;
+        vk_cbor_enc_init(&oe, obuf, sizeof(obuf));
+        vk_cbor_enc_map(&oe, 1);
+        vk_cbor_enc_text(&oe, "rk");
+        vk_cbor_enc_bool(&oe, false);
+        vk_cbor_dec_init(&od, obuf, oe.len);
+        opt_parse_ok = opt_parse_ok && parse_make_cred_options(&od, &rk, &uv, &oerr, &odet) && !rk;
+
+        /* Case 4: {} (omitted -> rk stays false) */
+        rk = false;
+        vk_cbor_enc_init(&oe, obuf, sizeof(obuf));
+        vk_cbor_enc_map(&oe, 0);
+        vk_cbor_dec_init(&od, obuf, oe.len);
+        opt_parse_ok = opt_parse_ok && parse_make_cred_options(&od, &rk, &uv, &oerr, &odet) && !rk;
+    }
+
+    /* Non-destructive in-memory check for discoverable & non-discoverable (92B + allowList transports) flows */
+    bool flow_ok = false;
+    {
+        uint8_t test_key[VK_FIDO_KEY_LEN];
+        uint8_t test_priv[32], test_pub[65], unwrapped[32];
+        uint8_t rp_hash[32], bad_rp_hash[32], cdh[32];
+        uint8_t wrapped_cred[VK_FIDO_NONDISC_CRED_LEN];
+        memset(test_key, 0x42, sizeof(test_key));
+        memset(rp_hash, 0xA5, sizeof(rp_hash));
+        memset(bad_rp_hash, 0x5A, sizeof(bad_rp_hash));
+        memset(cdh, 0x77, sizeof(cdh));
+
+        if (vk_crypto_p256_keypair(test_priv, test_pub) == ESP_OK &&
+            vk_fido_store_wrap_nondisc_with_key(test_key, test_priv, rp_hash, wrapped_cred) == ESP_OK &&
+            vk_fido_store_unwrap_nondisc_with_key(test_key, wrapped_cred, sizeof(wrapped_cred), rp_hash, unwrapped) == ESP_OK &&
+            vk_crypto_ct_equal(test_priv, unwrapped, 32) &&
+            vk_fido_store_unwrap_nondisc_with_key(test_key, wrapped_cred, sizeof(wrapped_cred), bad_rp_hash, unwrapped) != ESP_OK) {
+            /* Verify allowList parsing skips extra "transports": ["usb"] on 92-byte credential ID */
+            uint8_t al_buf[160];
+            vk_cbor_enc_t ae;
+            vk_cbor_enc_init(&ae, al_buf, sizeof(al_buf));
+            vk_cbor_enc_array(&ae, 1);
+            vk_cbor_enc_map(&ae, 3);
+            vk_cbor_enc_text(&ae, "id");
+            vk_cbor_enc_bytes(&ae, wrapped_cred, sizeof(wrapped_cred));
+            vk_cbor_enc_text(&ae, "type");
+            vk_cbor_enc_text(&ae, "public-key");
+            vk_cbor_enc_text(&ae, "transports");
+            vk_cbor_enc_array(&ae, 1);
+            vk_cbor_enc_text(&ae, "usb");
+
+            vk_cbor_dec_t ad;
+            vk_cbor_dec_init(&ad, al_buf, ae.len);
+            cred_ref_t refs[2];
+            size_t ref_cnt = 0;
+            bool al_ok = parse_cred_desc_list(&ad, refs, 2, &ref_cnt) &&
+                         ref_cnt == 1u && refs[0].len == VK_FIDO_NONDISC_CRED_LEN &&
+                         memcmp(refs[0].id, wrapped_cred, sizeof(wrapped_cred)) == 0;
+
+            /* Verify build_assertion_response for both discoverable (user present) and non-discoverable (user omitted) */
+            vk_passkey_record_t *rk_rec = calloc(1, sizeof(vk_passkey_record_t));
+            vk_passkey_record_t *nd_rec = calloc(1, sizeof(vk_passkey_record_t));
+            uint8_t *ga_buf = calloc(1, 384);
+            bool rk_assert_ok = false;
+            bool nd_assert_ok = false;
+            if (rk_rec && nd_rec && ga_buf) {
+                rk_rec->is_discoverable = true;
+                rk_rec->cred_id_len = VK_FIDO_CRED_ID_LEN;
+                memset(rk_rec->cred_id, 0x33, VK_FIDO_CRED_ID_LEN);
+                memcpy(rk_rec->rp_id_hash, rp_hash, 32);
+                rk_rec->user_id_len = 4;
+                memcpy(rk_rec->user_id, "alex", 4);
+                snprintf(rk_rec->user_name, sizeof(rk_rec->user_name), "alex");
+                memcpy(rk_rec->priv_key, test_priv, 32);
+
+                nd_rec->is_discoverable = false;
+                nd_rec->cred_id_len = VK_FIDO_NONDISC_CRED_LEN;
+                memcpy(nd_rec->cred_id, wrapped_cred, VK_FIDO_NONDISC_CRED_LEN);
+                memcpy(nd_rec->rp_id_hash, rp_hash, 32);
+                memcpy(nd_rec->priv_key, unwrapped, 32);
+
+                size_t ga_rk_len = build_assertion_response(rk_rec, cdh, 0x05u, 1u, 1u, true, ga_buf, 384);
+                rk_assert_ok = (ga_rk_len > 2 && ga_buf[0] == CTAP2_OK && ga_buf[1] == 0xA4u); /* keys 1..4 */
+                size_t ga_nd_len = build_assertion_response(nd_rec, cdh, 0x01u, 1u, 1u, false, ga_buf, 384);
+                nd_assert_ok = (ga_nd_len > 2 && ga_buf[0] == CTAP2_OK && ga_buf[1] == 0xA3u); /* keys 1..3 */
+            }
+            flow_ok = al_ok && rk_assert_ok && nd_assert_ok;
+            if (rk_rec) { vk_crypto_zeroize(rk_rec, sizeof(*rk_rec)); free(rk_rec); }
+            if (nd_rec) { vk_crypto_zeroize(nd_rec, sizeof(*nd_rec)); free(nd_rec); }
+            if (ga_buf) { vk_crypto_zeroize(ga_buf, 384); free(ga_buf); }
+        }
+        vk_crypto_zeroize(test_key, sizeof(test_key));
+        vk_crypto_zeroize(test_priv, sizeof(test_priv));
+        vk_crypto_zeroize(unwrapped, sizeof(unwrapped));
+        vk_crypto_zeroize(wrapped_cred, sizeof(wrapped_cred));
+    }
+
     /* Verify UV flag masks match CTAP2 spec */
     uint8_t mk_flags = (uint8_t)(CTAP2_FLAG_UP | CTAP2_FLAG_AT | CTAP2_FLAG_UV);
     uint8_t ga_flags = (uint8_t)(CTAP2_FLAG_UP | CTAP2_FLAG_UV);
-    if (cose_ok && tok_ok && info_ok && mk_flags == 0x45u && ga_flags == 0x05u) {
-        ESP_LOGI(TAG, "CTAP2 canonical COSE + pinToken(16B) + GetInfo(L%u) + UV self-test PASSED",
+    if (cose_ok && tok_ok && info_ok && opt_parse_ok && flow_ok && mk_flags == 0x45u && ga_flags == 0x05u) {
+        ESP_LOGI(TAG, "CTAP2 self-test PASSED (COSE + pinToken16 + GetInfo(L%u) + opts + rk/nd flow + UV)",
                  (unsigned)info_len);
     } else {
-        ESP_LOGE(TAG, "CTAP2 self-test FAILED (cose=%d tok=%d info=%d ext=%d opt=%d tr=%d alg=%d)",
+        ESP_LOGE(TAG, "CTAP2 self-test FAILED (cose=%d tok=%d info=%d ext=%d opt=%d tr=%d alg=%d op=%d flow=%d)",
                  cose_ok ? 1 : 0, tok_ok ? 1 : 0, info_ok ? 1 : 0,
-                 has_ext ? 1 : 0, opt_order_ok ? 1 : 0, has_transports ? 1 : 0, has_algos ? 1 : 0);
+                 has_ext ? 1 : 0, opt_order_ok ? 1 : 0, has_transports ? 1 : 0,
+                 has_algos ? 1 : 0, opt_parse_ok ? 1 : 0, flow_ok ? 1 : 0);
     }
 }
 
 esp_err_t vk_ctap2_init(void)
 {
     regen_ka_keypair();
-    vk_ctap2_self_test();
     return ESP_OK;
 }
 

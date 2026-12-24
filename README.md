@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-ESP32--S3%20%26%20Android-10b981?style=flat-square" alt="Platform">
-  <a href="https://github.com/Mohammask/VaultKey-S3/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.2-06b6d4?style=flat-square" alt="Release v1.2.2"></a>
+  <a href="https://github.com/Mohammask/VaultKey-S3/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.3-06b6d4?style=flat-square" alt="Release v1.2.3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License GPLv3"></a>
   <a href="PROTOCOL.md"><img src="https://img.shields.io/badge/FIDO2-CTAP2.0-38bdf8?style=flat-square" alt="FIDO2 CTAP2.0"></a>
 </p>
@@ -53,12 +53,13 @@
 
 ## Hardware Requirements
 
-- **ESP32-S3 SuperMini (`ESP32-S3FH4R2`)** — 4 MB Flash, 2 MB Quad PSRAM, native USB-OTG, `BOOT` button (`GPIO 0`), onboard LED (`GPIO 48` WS2812 RGB by default; single-color GPIO LED configurable via `menuconfig`).
+- **Any ESP32-S3 board with native USB-OTG and 4 MB+ Flash** (tested reference board: **ESP32-S3 SuperMini / `ESP32-S3FH4R2`** with 4 MB Flash, 2 MB Quad PSRAM, `BOOT` button on `GPIO 0`, onboard LED on `GPIO 48` WS2812 RGB by default; single-color GPIO LED configurable via `menuconfig`).
+- The pre-built web flasher binary targets **Quad PSRAM** (`4 MB+ Flash`). Boards with **Octal PSRAM** (e.g., `N16R8`) or different LED GPIOs should adjust `menuconfig` and build from source.
 - **USB-C data cable** (plus a USB-C OTG adapter/cable when connecting directly to Android).
 
 ## Quick Start
 
-1. **Flash firmware:** Open the [**1-Click Web Flasher**](https://mohammask.github.io/VaultKey-S3/), hold `BOOT`, plug in your ESP32-S3 SuperMini, and click **Install VaultKey-S3**. When updating an existing dongle, leave **Erase device** unchecked to preserve `nvs` and `vault` data (export a `.vkbk` backup first as good practice). For fresh/blank boards, `vaultkey-s3-v1.2.2-merged.bin` can be flashed manually at `0x0`; to update an existing board via `esptool`, flash only the app binary at `0x10000`.
+1. **Flash firmware:** Open the [**1-Click Web Flasher**](https://mohammask.github.io/VaultKey-S3/), hold `BOOT` (`GPIO 0`), plug in your ESP32-S3 board, and click **Install VaultKey-S3**. When updating an existing dongle, leave **Erase device** unchecked to preserve `nvs` and `vault` data (export a `.vkbk` backup first as good practice). For fresh/blank boards, the merged binary can be flashed manually at `0x0`; to update an existing board via `esptool`, flash only the app binary at `0x10000`.
 2. **Install Android app:** Download `app-release.apk` from [**GitHub Releases**](https://github.com/Mohammask/VaultKey-S3/releases/latest) and verify it against `SHA256SUMS.txt`.
 3. **Initialize vault:** Connect via **Bluetooth LE** or **USB-OTG**, set a strong Master Password, and optionally set a FIDO2 PIN under **Passkeys**.
 
@@ -104,7 +105,7 @@ VaultKey-S3/
 ├── firmware/       # ESP-IDF v6.1.1 firmware (NimBLE, TinyUSB composite, CTAP2, LittleFS)
 ├── android/        # Kotlin + Jetpack Compose Material 3 app (com.vaultkey.s3)
 ├── docs/           # Web flasher, merged firmware, logo assets, screenshots
-├── PROTOCOL.md     # Wire protocol specification (v1.2.2)
+├── PROTOCOL.md     # Wire protocol specification (v1.2.3)
 ├── SECURITY.md     # Security architecture, threat model & disclosure policy
 └── LICENSE         # GNU General Public License v3.0
 ```

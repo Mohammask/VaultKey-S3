@@ -10,7 +10,7 @@ extern "C" {
 /* Firmware semantic version reported in RSP_HELLO */
 #define VK_FW_VER_MAJOR                 1
 #define VK_FW_VER_MINOR                 2
-#define VK_FW_VER_PATCH                 2
+#define VK_FW_VER_PATCH                 3
 
 /* BLE GATT specification (PROTOCOL.md Section 1.1) */
 #define VK_BLE_PREFERRED_MTU            517

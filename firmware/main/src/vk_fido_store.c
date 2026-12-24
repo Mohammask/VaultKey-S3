@@ -479,6 +479,7 @@ static esp_err_t load_passkeys_locked(vk_passkey_record_t **out_arr, size_t *out
         r->is_discoverable = true;
 
         cJSON *jid = cJSON_GetObjectItem(it, "id");
+        cJSON *jdisc = cJSON_GetObjectItem(it, "discoverable");
         cJSON *jcid = cJSON_GetObjectItem(it, "cred_id");
         cJSON *jrph = cJSON_GetObjectItem(it, "rp_id_hash");
         cJSON *jrpid = cJSON_GetObjectItem(it, "rp_id");
@@ -491,6 +492,7 @@ static esp_err_t load_passkeys_locked(vk_passkey_record_t **out_arr, size_t *out
         cJSON *jca = cJSON_GetObjectItem(it, "created_at");
 
         r->id = cJSON_IsNumber(jid) ? (uint32_t)jid->valuedouble : 0;
+        r->is_discoverable = cJSON_IsBool(jdisc) ? cJSON_IsTrue(jdisc) : true;
         size_t tmp_len = 0;
         if (!cJSON_IsString(jcid) || !hex_to_bytes(jcid->valuestring, r->cred_id, sizeof(r->cred_id), &r->cred_id_len)) continue;
         if (!cJSON_IsString(jrph) || !hex_to_bytes(jrph->valuestring, r->rp_id_hash, 32, &tmp_len) || tmp_len != 32) continue;
@@ -534,6 +536,7 @@ static esp_err_t save_passkeys_locked(const vk_passkey_record_t *arr, size_t cou
             return ESP_ERR_NO_MEM;
         }
         cJSON_AddNumberToObject(it, "id", (double)arr[i].id);
+        cJSON_AddBoolToObject(it, "discoverable", arr[i].is_discoverable);
         bytes_to_hex(arr[i].cred_id, arr[i].cred_id_len, hex_buf);
         cJSON_AddStringToObject(it, "cred_id", hex_buf);
         bytes_to_hex(arr[i].rp_id_hash, 32, hex_buf);
@@ -984,13 +987,12 @@ esp_err_t vk_fido_store_recover_pin_with_vek(const uint8_t new_pin_hash16[16], c
     return err;
 }
 
-esp_err_t vk_fido_store_wrap_nondisc_cred(const uint8_t priv32[32], const uint8_t rp_id_hash[32],
-                                          uint8_t out_cred_id[VK_FIDO_NONDISC_CRED_LEN])
+esp_err_t vk_fido_store_wrap_nondisc_with_key(const uint8_t key[VK_FIDO_KEY_LEN],
+                                              const uint8_t priv32[32], const uint8_t rp_id_hash[32],
+                                              uint8_t out_cred_id[VK_FIDO_NONDISC_CRED_LEN])
 {
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (!s_fido_key_unlocked) {
-        xSemaphoreGive(s_mutex);
-        return ESP_ERR_INVALID_STATE;
+    if (!key || !priv32 || !rp_id_hash || !out_cred_id) {
+        return ESP_ERR_INVALID_ARG;
     }
     uint8_t plain[64];
     memcpy(plain, priv32, 32);
@@ -1000,12 +1002,48 @@ esp_err_t vk_fido_store_wrap_nondisc_cred(const uint8_t priv32[32], const uint8_
     uint8_t *cipher = out_cred_id + 28;
     vk_crypto_random(nonce, 12);
     esp_err_t err = vk_crypto_gcm_encrypt(
-        s_fido_key, nonce,
+        key, nonce,
         (const uint8_t *)VK_FIDO_NONDISC_AAD, sizeof(VK_FIDO_NONDISC_AAD) - 1,
         plain, sizeof(plain),
         cipher, tag
     );
     vk_crypto_zeroize(plain, sizeof(plain));
+    return err;
+}
+
+esp_err_t vk_fido_store_unwrap_nondisc_with_key(const uint8_t key[VK_FIDO_KEY_LEN],
+                                                const uint8_t *cred_id, size_t cred_id_len,
+                                                const uint8_t expected_rp_id_hash[32],
+                                                uint8_t out_priv32[32])
+{
+    if (!key || !cred_id || cred_id_len != VK_FIDO_NONDISC_CRED_LEN || !expected_rp_id_hash || !out_priv32) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    uint8_t plain[64];
+    esp_err_t err = vk_crypto_gcm_decrypt(
+        key, cred_id + 16,
+        (const uint8_t *)VK_FIDO_NONDISC_AAD, sizeof(VK_FIDO_NONDISC_AAD) - 1,
+        cred_id + 28, sizeof(plain),
+        cred_id, plain
+    );
+    if (err == ESP_OK && vk_crypto_ct_equal(plain + 32, expected_rp_id_hash, 32)) {
+        memcpy(out_priv32, plain, 32);
+    } else {
+        err = ESP_ERR_NOT_FOUND;
+    }
+    vk_crypto_zeroize(plain, sizeof(plain));
+    return err;
+}
+
+esp_err_t vk_fido_store_wrap_nondisc_cred(const uint8_t priv32[32], const uint8_t rp_id_hash[32],
+                                          uint8_t out_cred_id[VK_FIDO_NONDISC_CRED_LEN])
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (!s_fido_key_unlocked) {
+        xSemaphoreGive(s_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = vk_fido_store_wrap_nondisc_with_key(s_fido_key, priv32, rp_id_hash, out_cred_id);
     reset_idle_timer_locked();
     xSemaphoreGive(s_mutex);
     return err;
@@ -1023,19 +1061,8 @@ esp_err_t vk_fido_store_unwrap_nondisc_cred(const uint8_t *cred_id, size_t cred_
         xSemaphoreGive(s_mutex);
         return ESP_ERR_INVALID_STATE;
     }
-    uint8_t plain[64];
-    esp_err_t err = vk_crypto_gcm_decrypt(
-        s_fido_key, cred_id + 16,
-        (const uint8_t *)VK_FIDO_NONDISC_AAD, sizeof(VK_FIDO_NONDISC_AAD) - 1,
-        cred_id + 28, sizeof(plain),
-        cred_id, plain
-    );
-    if (err == ESP_OK && vk_crypto_ct_equal(plain + 32, expected_rp_id_hash, 32)) {
-        memcpy(out_priv32, plain, 32);
-    } else {
-        err = ESP_ERR_NOT_FOUND;
-    }
-    vk_crypto_zeroize(plain, sizeof(plain));
+    esp_err_t err = vk_fido_store_unwrap_nondisc_with_key(s_fido_key, cred_id, cred_id_len,
+                                                          expected_rp_id_hash, out_priv32);
     reset_idle_timer_locked();
     xSemaphoreGive(s_mutex);
     return err;
@@ -1061,12 +1088,15 @@ esp_err_t vk_fido_store_save_discoverable(const vk_passkey_record_t *rec, uint32
 
     /* WebAuthn spec: replace existing discoverable credential with matching (rpIdHash, userId) */
     int target = -1;
-    for (size_t i = 0; i < cnt; i++) {
-        if (memcmp(arr[i].rp_id_hash, rec->rp_id_hash, 32) == 0 &&
-            arr[i].user_id_len == rec->user_id_len &&
-            memcmp(arr[i].user_id, rec->user_id, rec->user_id_len) == 0) {
-            target = (int)i;
-            break;
+    if (rec->is_discoverable) {
+        for (size_t i = 0; i < cnt; i++) {
+            if (arr[i].is_discoverable &&
+                memcmp(arr[i].rp_id_hash, rec->rp_id_hash, 32) == 0 &&
+                arr[i].user_id_len == rec->user_id_len &&
+                memcmp(arr[i].user_id, rec->user_id, rec->user_id_len) == 0) {
+                target = (int)i;
+                break;
+            }
         }
     }
 
@@ -1193,8 +1223,9 @@ bool vk_fido_store_find_by_cred_id(const uint8_t rp_id_hash[32],
 
 esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint32_t *out_new_count)
 {
+    (void)is_discoverable;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (!is_discoverable) {
+    if (id == 0u) {
         s_nondisc_sc++;
         nvs_save_u32(VK_NVS_KEY_NONDISC_SC, s_nondisc_sc);
         if (out_new_count) *out_new_count = s_nondisc_sc;

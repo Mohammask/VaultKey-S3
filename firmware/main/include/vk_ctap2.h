@@ -56,6 +56,7 @@ extern "C" {
 typedef void (*vk_ctap2_keepalive_cb_t)(void *ctx, uint8_t status);
 
 esp_err_t vk_ctap2_init(void);
+void vk_ctap2_self_test(void);
 void vk_ctap2_invalidate_pin_token(void);
 
 /* Zero-secret in-RAM trace ring buffer (command tag + hex status + short label only) */

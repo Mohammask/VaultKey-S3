@@ -1,6 +1,6 @@
 # Shared Communication Protocol (`PROTOCOL.md`)
 **Project:** ESP32-S3 Hardware Password Manager, 2FA & FIDO2 Dongle + Android Companion  
-**Version:** `1.2.2`  
+**Version:** `1.2.3`  
 **Target Firmware:** ESP-IDF (C/C++), NimBLE, TinyUSB Composite (`ESP32-S3FH4R2` — 4 MB Flash, 2 MB PSRAM)  
 **Target Client:** Android (Kotlin, Jetpack Compose, Material 3)
 
@@ -32,7 +32,7 @@ To stay safely within the ESP32-S3 DWC2 limit (**5 active IN endpoints / 5 TX FI
 3. **Interface 2 — USB FIDO2 CTAPHID:** `1 IN + 1 OUT` endpoints (`EP3 IN 0x83`, `EP3 OUT 0x03`, 64-byte Interrupt, `HID Usage Page 0xF1D0`, `Usage 0x01`, `CONFIG_TINYUSB_HID_COUNT=2`).
    - Supports CTAPHID (`INIT`, `PING`, `CBOR`, `CANCEL`, `WINK`, `LOCK`, `ERROR`, `KEEPALIVE` with `PROCESSING=1` / `UPNEEDED=2` every 100 ms).
    - Supports CTAP2.0 Discoverable Credentials (Passkeys, `ES256` / COSE `-7`, `fmt: "none"`), `authenticatorGetInfo (0x04)`, `authenticatorClientPIN (0x06)` PIN Protocol v1 (16-byte `pinToken`, NVS retry counter, max 8), `authenticatorMakeCredential (0x01)`, `authenticatorGetAssertion (0x02)`, `authenticatorGetNextAssertion (0x08)`, and boot-window `authenticatorReset (0x07)` (10 s after boot + physical `BOOT` press, preserves password vault).
-   - Private keys are stored encrypted at rest in LittleFS `/vault/passkeys.bin` using 256-bit `FIDO_KEY` (`AES-256-GCM`). `/vault/fido_meta.bin` wraps `FIDO_KEY` with `VEK` and (when `clientPin` is set) with `PBKDF2-HMAC-SHA256(LEFT(SHA-256(pin), 16), salt, 100000)` for standalone PC Passkey logins without the phone. Non-discoverable credentials use AES-256-GCM wrapped credential IDs.
+   - Private keys are stored encrypted at rest in LittleFS `/vault/passkeys.bin` using 256-bit `FIDO_KEY` (`AES-256-GCM`). `/vault/fido_meta.bin` wraps `FIDO_KEY` with `VEK` and (when `clientPin` is set) with `PBKDF2-HMAC-SHA256(LEFT(SHA-256(pin), 16), salt, 100000)` for standalone PC Passkey logins without the phone. Both discoverable (`rk: true`) and non-discoverable (`rk: false` / omitted) credentials are persisted encrypted in `/vault/passkeys.bin` with a `"discoverable"` flag so desktop security keys remain visible, manageable, and backed up (`allowList` and empty-`allowList` Passkey logins both match stored credentials for that `rp_id_hash`, emitting `0x04: user` for empty-`allowList` or discoverable assertions). Legacy 92-byte AES-256-GCM wrapped non-discoverable credential IDs remain accepted on lookup/exclude.
 
 - **USB VID / PID (Development):** VID `0x303A` (Espressif), PID `0x4005` (Custom Dev PID).
 

@@ -135,7 +135,7 @@ static void dispatch_message(uint32_t cid, uint8_t cmd, const uint8_t *payload, 
         rsp[12] = 2; /* CTAPHID protocol version */
         rsp[13] = 1; /* Device major */
         rsp[14] = 2; /* Device minor */
-        rsp[15] = 2; /* Device build */
+        rsp[15] = 3; /* Device build */
         rsp[16] = CTAPHID_CAP_WINK | CTAPHID_CAP_CBOR | CTAPHID_CAP_NMSG;
         vk_ctap2_trace_record("INIT", 0x00, "ok");
         send_msg(cid, CTAPHID_CMD_INIT, rsp, sizeof(rsp));
@@ -194,6 +194,7 @@ static void vk_fido_task(void *arg)
 {
     (void)arg;
     ctaphid_rx_item_t item;
+    vk_ctap2_self_test();
 
     while (1) {
         if (xQueueReceive(s_rx_queue, &item, pdMS_TO_TICKS(100)) != pdTRUE) {

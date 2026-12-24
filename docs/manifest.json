@@ -1,6 +1,6 @@
 {
   "name": "VaultKey-S3",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -15,7 +15,7 @@
           "offset": 32768
         },
         {
-          "path": "firmware/vaultkey-s3-v1.2.2-app.bin",
+          "path": "firmware/vaultkey-s3-v1.2.3-app.bin",
           "offset": 65536
         }
       ]

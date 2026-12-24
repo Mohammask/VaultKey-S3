@@ -90,6 +90,13 @@ esp_err_t vk_fido_store_recover_pin_with_vek(const uint8_t new_pin_hash16[16], c
 
 /* Credential operations (require FIDO_KEY unlocked in SRAM) */
 esp_err_t vk_fido_store_save_discoverable(const vk_passkey_record_t *rec, uint32_t *out_id);
+esp_err_t vk_fido_store_wrap_nondisc_with_key(const uint8_t key[VK_FIDO_KEY_LEN],
+                                              const uint8_t priv32[32], const uint8_t rp_id_hash[32],
+                                              uint8_t out_cred_id[VK_FIDO_NONDISC_CRED_LEN]);
+esp_err_t vk_fido_store_unwrap_nondisc_with_key(const uint8_t key[VK_FIDO_KEY_LEN],
+                                                const uint8_t *cred_id, size_t cred_id_len,
+                                                const uint8_t expected_rp_id_hash[32],
+                                                uint8_t out_priv32[32]);
 esp_err_t vk_fido_store_wrap_nondisc_cred(const uint8_t priv32[32], const uint8_t rp_id_hash[32],
                                           uint8_t out_cred_id[VK_FIDO_NONDISC_CRED_LEN]);
 esp_err_t vk_fido_store_unwrap_nondisc_cred(const uint8_t *cred_id, size_t cred_id_len,
