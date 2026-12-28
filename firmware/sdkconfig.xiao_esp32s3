@@ -1,0 +1,9 @@
+# Seeed Studio XIAO ESP32-S3 (8 MB Flash, 8 MB Octal PSRAM)
+# Board overrides, applied on top of sdkconfig.defaults (see firmware/README.md)
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_SPIRAM_MODE_OCT=y
+
+# Onboard orange user LED: single-color, GPIO 21, active-low
+CONFIG_VAULTKEY_LED_TYPE_GPIO=y
+CONFIG_VAULTKEY_LED_GPIO=21
+CONFIG_VAULTKEY_LED_GPIO_ACTIVE_LOW=y
