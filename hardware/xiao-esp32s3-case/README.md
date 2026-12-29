@@ -2,7 +2,9 @@
 
 A small two-part, 3D-printed case with a snap-on lid. A US dime in the lid is the touch pad.
 
-![The closed case with a dime in the lid, and the yellow and red LEDs shining through](images/case-leds.jpg)
+| Unplugged | Plugged in, LEDs shining through |
+| --- | --- |
+| ![The closed translucent case from above, with a dime set into the lid](images/case-top.jpg) | ![The case plugged in, with the yellow and red LEDs shining through the lid](images/case-leds.jpg) |
 
 This version is for a board with its **header pins left on**, pointing down. That makes the case taller than a bare board would need.
 
