@@ -137,6 +137,7 @@ fun VaultScreen(
     onEditEntryClick: (VaultEntryDetail) -> Unit,
     onDeleteEntry: (Int) -> Unit,
     onCopyEntryPassword: (VaultEntrySummary) -> Unit,
+    onCopyEntryTotp: (Int) -> Unit,
     onCopySensitive: (String, String) -> Unit,
     onTriggerAutoType: (entryId: Int, mode: AutoTypeMode, requireTouch: Boolean) -> Unit,
     onLockVault: () -> Unit,
@@ -482,7 +483,7 @@ fun VaultScreen(
                                 },
                                 onLongClick = { onEntryLongPress(entry) },
                                 onCopyPassword = { onCopyEntryPassword(entry) },
-                                onCopyTotp = { code -> onCopySensitive("2FA Code", code) },
+                                onCopyTotp = { onCopyEntryTotp(entry.id) },
                                 onTriggerAutoType = { mode ->
                                     onTriggerAutoType(entry.id, mode, requireTouchDefault)
                                 }
@@ -763,6 +764,7 @@ fun VaultScreen(
                     winAltAutoType = winAltAutoType,
                     onToggleWinAltAutoType = onToggleWinAltAutoType,
                     onCopySensitive = onCopySensitive,
+                    onCopyTotp = { onCopyEntryTotp(selectedDetail.id) },
                     onTriggerAutoType = onTriggerAutoType,
                     onEdit = { onEditEntryClick(selectedDetail) },
                     onDelete = { onDeleteEntry(selectedDetail.id) }
@@ -932,7 +934,7 @@ private fun VaultEntryCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onCopyPassword: () -> Unit,
-    onCopyTotp: (String) -> Unit,
+    onCopyTotp: () -> Unit,
     onTriggerAutoType: (AutoTypeMode) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1124,7 +1126,7 @@ private fun VaultEntryCard(
                                 modifier = Modifier.padding(end = 2.dp)
                             )
                             IconButton(
-                                onClick = { totp?.code?.let(onCopyTotp) },
+                                onClick = onCopyTotp,
                                 enabled = totp != null,
                                 modifier = Modifier
                                     .size(48.dp)
@@ -1279,6 +1281,7 @@ private fun EntryDetailSheetContent(
     winAltAutoType: Boolean,
     onToggleWinAltAutoType: () -> Unit,
     onCopySensitive: (String, String) -> Unit,
+    onCopyTotp: () -> Unit,
     onTriggerAutoType: (entryId: Int, mode: AutoTypeMode, requireTouch: Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -1479,7 +1482,7 @@ private fun EntryDetailSheetContent(
                     )
                     Spacer(Modifier.width(4.dp))
                     IconButton(
-                        onClick = { liveTotp?.code?.let { onCopySensitive("2FA Code", it) } },
+                        onClick = onCopyTotp,
                         enabled = liveTotp != null,
                         modifier = Modifier
                             .size(48.dp)

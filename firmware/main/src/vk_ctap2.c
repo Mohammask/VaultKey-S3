@@ -6,6 +6,7 @@
 #include "vk_ux.h"
 
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
@@ -100,6 +101,7 @@ static uint8_t s_ka_pub[65];
 static uint8_t s_pin_token[16];
 static bool s_pin_token_valid = false;
 static uint8_t s_consec_pin_fails = 0;
+static bool s_power_cycled = false;
 
 /* Multi-assertion session state for authenticatorGetNextAssertion (0x08) */
 static vk_passkey_record_t s_next_asserts[CTAP2_MAX_MULTI_ASSERT];
@@ -1240,7 +1242,11 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
 
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | (uv_verified ? CTAP2_FLAG_UV : 0u));
     uint32_t new_sc = 0;
-    vk_fido_store_bump_sign_count(matches[0].id, matches[0].is_discoverable, &new_sc);
+    /* Never sign with a counter that was not persisted */
+    if (vk_fido_store_bump_sign_count(matches[0].id, matches[0].is_discoverable, &new_sc) != ESP_OK) {
+        vk_crypto_zeroize(matches, sizeof(matches));
+        return status_traced(rsp, "GETASS", CTAP2_ERR_PROCESSING, "counter");
+    }
     size_t out_len = build_assertion_response(&matches[0], cdh, flags, new_sc, match_count, include_user, rsp, rsp_cap);
     vk_ctap2_trace_record("GETASS", rsp[0],
                           (rsp[0] != CTAP2_OK) ? "sig_err"
@@ -1273,7 +1279,10 @@ static size_t handle_get_next_assertion(uint8_t *rsp, size_t rsp_cap)
     vk_passkey_record_t *rec = &s_next_asserts[s_next_idx++];
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | s_next_uv);
     uint32_t new_sc = 0;
-    vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc);
+    if (vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc) != ESP_OK) {
+        clear_next_assertions();
+        return status_only(rsp, CTAP2_ERR_PROCESSING);
+    }
     size_t out_len = build_assertion_response(rec, s_next_cdh, flags, new_sc, 1,
                                               s_next_include_user || rec->is_discoverable, rsp, rsp_cap);
     s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
@@ -1288,8 +1297,9 @@ static size_t handle_reset(uint8_t *rsp,
                            vk_ctap2_keepalive_cb_t keepalive_cb,
                            void *keepalive_ctx)
 {
-    /* CTAP2 spec: authenticatorReset only allowed within 10s of power-on */
-    if ((esp_timer_get_time() - vk_fido_store_get_boot_time_us()) > CTAP2_RESET_BOOT_WINDOW_US) {
+    /* CTAP2 spec: authenticatorReset only allowed within 10s of genuine power-on */
+    if (!s_power_cycled ||
+        (esp_timer_get_time() - vk_fido_store_get_boot_time_us()) > CTAP2_RESET_BOOT_WINDOW_US) {
         return status_only(rsp, CTAP2_ERR_NOT_ALLOWED);
     }
 
@@ -1565,6 +1575,11 @@ void vk_ctap2_self_test(void)
 
 esp_err_t vk_ctap2_init(void)
 {
+    /* Only a true power-on opens the reset window and clears per-boot PIN fail limit */
+    s_power_cycled = (esp_reset_reason() == ESP_RST_POWERON);
+    if (!s_power_cycled) {
+        s_consec_pin_fails = 3;
+    }
     regen_ka_keypair();
     return ESP_OK;
 }

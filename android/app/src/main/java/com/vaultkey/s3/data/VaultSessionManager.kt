@@ -3,6 +3,7 @@ package com.vaultkey.s3.data
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import com.vaultkey.s3.BuildConfig
+import com.vaultkey.s3.autofill.DomainMatcher
 import com.vaultkey.s3.protocol.AutoTypeMode
 import com.vaultkey.s3.protocol.DongleClient
 import com.vaultkey.s3.protocol.DongleProtocolException
@@ -180,7 +181,12 @@ class VaultSessionManager(
 
     suspend fun initVault(masterPassword: String) {
         val client = requireClient()
-        client.initVault(masterPassword)
+        _session.update { it.copy(waitingForBootTouch = true) }
+        try {
+            client.initVault(masterPassword)
+        } finally {
+            _session.update { it.copy(waitingForBootTouch = false) }
+        }
         // Transition to unlocked immediately; sync UTC clock in the background
         _session.update {
             it.copy(
@@ -392,7 +398,17 @@ class VaultSessionManager(
     suspend fun importEncryptedVault(blob: ByteArray, onProgress: (Float) -> Unit): String {
         val client = requireClient()
         resetAutoLockTimer()
-        val sha256 = client.importEncryptedVault(blob, onProgress = onProgress)
+        val sha256 = try {
+            client.importEncryptedVault(
+                encryptedBlob = blob,
+                onProgress = onProgress,
+                onAwaitingBootTouch = {
+                    _session.update { it.copy(waitingForBootTouch = true) }
+                }
+            )
+        } finally {
+            _session.update { it.copy(waitingForBootTouch = false) }
+        }
         // Real ESP32-S3 firmware locks the device & zeroizes VEK after atomic vault swap.
         val postState = runCatching { client.ping().parsedLockState }.getOrDefault(LockState.LOCKED)
         if (postState == LockState.UNLOCKED) {
@@ -417,29 +433,29 @@ class VaultSessionManager(
 
     /**
      * Matches in-memory metadata summaries for Android Autofill without touching disk.
+     * Callers must set [isTrustedBrowser] only after verifying package name and signing cert digest.
      */
-    fun findAutofillMatches(webDomain: String?, packageName: String?): List<VaultEntrySummary> {
+    fun findAutofillMatches(
+        webDomain: String?,
+        packageName: String?,
+        isTrustedBrowser: Boolean = false
+    ): List<VaultEntrySummary> {
         val snapshot = _session.value
         if (!snapshot.isUnlocked) return emptyList()
 
-        val normalizedDomain = webDomain?.lowercase()?.removePrefix("www.")?.trim().orEmpty()
-        val normalizedPkg = packageName?.lowercase()?.trim().orEmpty()
-
-        val matches = snapshot.entries.filter { entry ->
-            val entryDomain = entry.domain.lowercase().removePrefix("www.").trim()
-            val entryPkg = entry.pkg.lowercase().trim()
-
-            val domainMatch = normalizedDomain.isNotEmpty() && entryDomain.isNotEmpty() &&
-                (normalizedDomain == entryDomain ||
-                    normalizedDomain.endsWith(".$entryDomain") ||
-                    entryDomain.endsWith(".$normalizedDomain"))
-
-            val pkgMatch = normalizedPkg.isNotEmpty() && entryPkg.isNotEmpty() &&
-                normalizedPkg == entryPkg
-
-            domainMatch || pkgMatch
+        return if (isTrustedBrowser) {
+            if (webDomain.isNullOrBlank()) return emptyList()
+            snapshot.entries.filter { entry ->
+                DomainMatcher.matchesDomain(targetRaw = webDomain, entryRaw = entry.domain)
+            }
+        } else {
+            val normalizedPkg = packageName?.lowercase()?.trim().orEmpty()
+            if (normalizedPkg.isEmpty()) return emptyList()
+            snapshot.entries.filter { entry ->
+                val entryPkg = entry.pkg.lowercase().trim()
+                entryPkg.isNotEmpty() && normalizedPkg == entryPkg
+            }
         }
-        return matches
     }
 
     fun resetAutoLockTimer() {

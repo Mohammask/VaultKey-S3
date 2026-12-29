@@ -93,6 +93,7 @@ vk_status_t vk_storage_export_begin(vk_transport_id_t transport, uint32_t *out_t
 vk_status_t vk_storage_export_chunk(vk_transport_id_t transport, uint32_t offset, uint8_t *out_buf, size_t max_len, size_t *out_len);
 vk_status_t vk_storage_import_begin(vk_transport_id_t transport, uint32_t total_size, const char *sha256_hex);
 vk_status_t vk_storage_import_chunk(vk_transport_id_t transport, uint32_t offset, const uint8_t *data, size_t data_len, bool *out_completed);
+vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched);
 
 #ifdef __cplusplus
 }

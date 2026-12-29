@@ -31,8 +31,8 @@ android {
         applicationId = "com.vaultkey.s3"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.2.2"
+        versionCode = 9
+        versionName = "1.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `1.2.x` | Yes |
-| `< 1.2.0` | No (upgrade to `1.2.2`+) |
+| `1.2.4` | Yes |
+| `< 1.2.4` | No (upgrade to `1.2.4`) |
 
 ## Security Architecture Overview
 
@@ -20,8 +20,19 @@ VaultKey-S3 is designed so secrets stay encrypted on the ESP32-S3 dongle and are
 - **Brute-Force Protection & Non-Destructive Lockout:**
   - Failed Master Password unlock attempts are persisted to NVS before verification with progressive delays (`0 / 0 / 0 / 5 / 15 / 60 s`).
   - FIDO2 PIN retry counts are persisted to NVS before verification (`3`, `5`, or `8` max attempts, default `8`). Reaching `0` retries blocks USB FIDO2 operations with `CTAP2_ERR_PIN_BLOCKED (0x32)` without wiping `/vault/passkeys.bin`; recovery requires unlocking the vault and verifying the Master Password in the companion app.
-- **Constant-Time Verification & Bounds Checking:** Secrets, PIN hashes, `pinAuth` HMACs, and credential IDs use volatile constant-time comparison (`vk_crypto_ct_equal`) or `psa_aead_verify()`. `.vkbk` v1/v2 backup imports verify SHA-256 and use overflow-safe subtraction checks before atomic replacement.
-- **Android Hardening:** Release builds enable `FLAG_SECURE`, strip debug mock/trace code via `src/debug/` isolation + R8, set `allowBackup="false"` with explicit `<cloud-backup>` and `<device-transfer>` exclusions in `backup_rules.xml` and `data_extraction_rules.xml`, mark clipboard copies with `EXTRA_IS_SENSITIVE`, and auto-clear the clipboard after 15 seconds if unchanged. Optional Biometric Quick Unlock uses a hardware-backed `AES-256-GCM` Android Keystore key invalidated on biometric enrollment changes.
+- **Physical Presence & Import Gating:**
+  - `CMD_INIT_VAULT` (when uninitialized) and `CMD_IMPORT_CHUNK` (before committing) require a physical `BOOT` tap (10 s cap, single-wait guard, cancelled on transport disconnect).
+  - Locked vault imports are rejected over BLE (`ERR_LOCKED`); locked restore is allowed over USB-OTG with a physical `BOOT` tap. Unlocked imports require the owning session. Pending import buffers are cleared on lock, unlock, and disconnect, and cross-session overwrites/aborts are rejected.
+- **Parser, Stack & Reset Hardening:**
+  - Locked-only and unknown opcodes are rejected with `ERR_LOCKED` before JSON parsing; only `CMD_HELLO`, `CMD_PING`, `CMD_INIT_VAULT`, `CMD_UNLOCK`, `CMD_LOCK`, `CMD_TIME_SYNC`, `CMD_IMPORT_BEGIN`/`CHUNK`, and `CMD_GET_FIDO_STATUS` are accepted while locked.
+  - Firmware builds with `CONFIG_CJSON_NESTING_LIMIT=8`, `CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y`, `CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y`, and a 10 KB `vk_cmd` task stack.
+  - The 10 s CTAP2 `authenticatorReset` boot window requires `ESP_RST_POWERON`; non-power-on resets keep the per-boot consecutive PIN fail limit. CTAP2 assertions fail with `CTAP2_ERR_PROCESSING` if sign counter persistence fails, and `CMD_LOCK` is a no-op when already locked or uninitialized so a PIN-unlocked USB `FIDO_KEY` stays intact.
+- **Constant-Time Verification & Bounds Checking:** Secrets, PIN hashes, `pinAuth` HMACs, and credential IDs use volatile constant-time comparison (`vk_crypto_ct_equal`) or `psa_aead_verify()`. `.vkbk` v1/v2 backup imports verify SHA-256, use overflow-safe subtraction checks, enforce `10,000–200,000` PBKDF2 iterations (also checked on vault header and FIDO metadata load/unwrap), reject v2 backups with passkeys and no FIDO metadata, and unlink stale `/vault/passkeys.bin` when restoring metadata without passkeys. Vault unlock and FIDO2 PIN fail counters reset on restore only when the vault header or PIN wrap slot actually changes.
+- **Android Hardening:** Release builds enable `FLAG_SECURE`, strip debug mock/trace code via `src/debug/` isolation + R8, set `allowBackup="false"` with explicit `<cloud-backup>` and `<device-transfer>` exclusions in `backup_rules.xml` and `data_extraction_rules.xml`, mark clipboard copies with `EXTRA_IS_SENSITIVE`, and clear the clipboard after 15 seconds using SHA-256 digest matching (still clearing when Android 10+ background reads return `null`, with a foreground retry if clearing fails). Autofill verifies known browser SHA-256 signing certificates (rejecting multi-signer APKs), scopes web domains to the password node's ancestor chain, blocks subdomain-to-parent matching, and removes automatic unmatched credential fallbacks. Optional Biometric Quick Unlock uses a hardware-backed `AES-256-GCM` Android Keystore key invalidated on biometric enrollment changes.
+
+## Known Limitations
+
+- **BLE Pairing & Device Identity Pinning:** BLE pairing/bonding and permanent device identity pinning are not yet implemented in `v1.2.4` and remain planned for a future release. Initial `X25519` session handshakes over BLE are therefore not cryptographically authenticated against an active man-in-the-middle; use USB-OTG in untrusted RF environments.
 
 ## Physical Threat Model (Important)
 
