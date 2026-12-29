@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-ESP32--S3%20%26%20Android-10b981?style=flat-square" alt="Platform">
-  <a href="https://github.com/Mohammask/VaultKey-S3/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.3-06b6d4?style=flat-square" alt="Release v1.2.3"></a>
+  <a href="https://github.com/Mohammask/VaultKey-S3/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.4-06b6d4?style=flat-square" alt="Release v1.2.4"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License GPLv3"></a>
   <a href="PROTOCOL.md"><img src="https://img.shields.io/badge/FIDO2-CTAP2.0-38bdf8?style=flat-square" alt="FIDO2 CTAP2.0"></a>
 </p>
@@ -105,7 +105,7 @@ VaultKey-S3/
 ├── firmware/       # ESP-IDF v6.1.1 firmware (NimBLE, TinyUSB composite, CTAP2, LittleFS)
 ├── android/        # Kotlin + Jetpack Compose Material 3 app (com.vaultkey.s3)
 ├── docs/           # Web flasher, merged firmware, logo assets, screenshots
-├── PROTOCOL.md     # Wire protocol specification (v1.2.3)
+├── PROTOCOL.md     # Wire protocol specification (v1.2.4)
 ├── SECURITY.md     # Security architecture, threat model & disclosure policy
 └── LICENSE         # GNU General Public License v3.0
 ```
