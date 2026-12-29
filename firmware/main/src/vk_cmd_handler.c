@@ -275,6 +275,21 @@ static void vk_handle_hello(vk_transport_id_t transport, const uint8_t *inner, s
     ESP_LOGI(TAG, "X25519 session established on transport %d", (int)transport);
 }
 
+static bool vk_opcode_works_locked(uint8_t opcode)
+{
+    switch (opcode) {
+    case VK_CMD_INIT_VAULT:
+    case VK_CMD_UNLOCK:
+    case VK_CMD_LOCK:
+    case VK_CMD_TIME_SYNC:
+    case VK_CMD_IMPORT_BEGIN:
+    case VK_CMD_GET_FIDO_STATUS:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
                                 const uint8_t *inner, size_t inner_len)
 {
@@ -331,6 +346,12 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         cJSON_AddBoolToObject(rsp, "completed", completed);
         vk_send_cjson_rsp(transport, true, opcode, st, rsp);
         cJSON_Delete(rsp);
+        return;
+    }
+
+    /* Reject locked-only and unknown opcodes before parsing untrusted JSON */
+    if (!vk_opcode_works_locked(opcode) && !vk_storage_is_unlocked_for(transport)) {
+        vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
         return;
     }
 
@@ -1196,8 +1217,8 @@ esp_err_t vk_cmd_handler_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    /* 8 KB stack handles PBKDF2, mbedTLS GCM, and cJSON safely */
-    BaseType_t ok = xTaskCreate(vk_cmd_task, "vk_cmd", 8192, NULL, 5, NULL);
+    /* 10 KB stack handles PBKDF2, mbedTLS GCM, and cJSON with stack protection enabled */
+    BaseType_t ok = xTaskCreate(vk_cmd_task, "vk_cmd", 10240, NULL, 5, NULL);
     vk_refresh_led();
     return (ok == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
 }
