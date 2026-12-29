@@ -120,6 +120,8 @@ vk_status_t vk_fido_store_delete_by_id(uint32_t id);
 esp_err_t vk_fido_store_reset(void);
 
 /* Encrypted backup helpers (reads/writes raw encrypted blobs verbatim) */
+bool vk_fido_store_backup_valid(const uint8_t *meta, size_t meta_len,
+                                const uint8_t *pk, size_t pk_len);
 esp_err_t vk_fido_store_read_backup_blobs(uint8_t **out_meta, size_t *out_meta_len,
                                           uint8_t **out_pk, size_t *out_pk_len);
 esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_len,

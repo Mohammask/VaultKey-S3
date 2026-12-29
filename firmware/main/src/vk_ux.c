@@ -13,6 +13,8 @@
 #include "led_strip.h"
 #endif
 
+#include <stdatomic.h>
+
 static const char *TAG = "vk_ux";
 
 #define TOUCH_EVT_BIT               BIT0
@@ -26,6 +28,7 @@ static volatile bool s_touch_fido_style = false;
 static volatile int64_t s_wink_until_us = 0;
 static EventGroupHandle_t s_touch_eg = NULL;
 static vk_ux_long_press_cb_t s_long_press_cb = NULL;
+static atomic_flag s_touch_busy = ATOMIC_FLAG_INIT;
 
 #ifdef CONFIG_VAULTKEY_LED_TYPE_WS2812
 static led_strip_handle_t s_strip = NULL;
@@ -242,6 +245,10 @@ bool vk_ux_wait_for_touch_cancellable(uint32_t timeout_ms,
                                       vk_ux_keepalive_cb_t keepalive_cb,
                                       void *keepalive_ctx)
 {
+    if (atomic_flag_test_and_set(&s_touch_busy)) {
+        ESP_LOGW(TAG, "Touch request rejected: another wait is active");
+        return false;
+    }
     xEventGroupClearBits(s_touch_eg, TOUCH_EVT_BIT);
     s_touch_fido_style = fido_cyan_led;
     s_touch_pending = true;
@@ -280,5 +287,6 @@ bool vk_ux_wait_for_touch_cancellable(uint32_t timeout_ms,
 
     s_touch_pending = false;
     s_touch_fido_style = false;
+    atomic_flag_clear(&s_touch_busy);
     return touched;
 }

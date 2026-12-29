@@ -28,6 +28,8 @@ const uint8_t VK_FIDO_AAGUID[VK_FIDO_AAGUID_LEN] = {
 #define VK_FIDO_PK_MAGIC        "VKPK"
 #define VK_FIDO_FORMAT_VER      1u
 #define VK_FIDO_PIN_KDF_ITERS   100000u
+#define VK_FIDO_PIN_KDF_MIN     (VK_FIDO_PIN_KDF_ITERS / 10u)
+#define VK_FIDO_PIN_KDF_MAX     (2u * VK_FIDO_PIN_KDF_ITERS)
 
 #define VK_NVS_NS               "vk_sec"
 #define VK_NVS_KEY_PIN_RETRIES  "fido_pin_r"
@@ -285,6 +287,10 @@ static esp_err_t load_meta_locked(void)
     if (n != sizeof(tmp) || memcmp(tmp.magic, VK_FIDO_META_MAGIC, 4) != 0 || tmp.version != VK_FIDO_FORMAT_VER) {
         return ESP_ERR_INVALID_RESPONSE;
     }
+    if (tmp.pin_kdf_iters > VK_FIDO_PIN_KDF_MAX ||
+        (tmp.pin_kdf_iters != 0 && tmp.pin_kdf_iters < VK_FIDO_PIN_KDF_MIN)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
     s_meta = tmp;
     s_meta_loaded = true;
     return ESP_OK;
@@ -375,6 +381,9 @@ static esp_err_t unwrap_fido_with_pin_locked(const uint8_t pin_hash16[16],
     static const uint8_t aad[8] = {'V', 'K', 'F', 'M', '-', 'P', 'I', 'N'};
     uint8_t pin_key[32];
     uint32_t iters = (s_meta.pin_kdf_iters > 0) ? s_meta.pin_kdf_iters : VK_FIDO_PIN_KDF_ITERS;
+    if (iters < VK_FIDO_PIN_KDF_MIN || iters > VK_FIDO_PIN_KDF_MAX) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
     esp_err_t err = derive_pin_wrap_key(pin_hash16, s_meta.pin_salt, iters,
                                         pin_key, progress_cb, progress_ctx);
     if (err == ESP_OK) {
@@ -1226,11 +1235,16 @@ esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint3
     (void)is_discoverable;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (id == 0u) {
-        s_nondisc_sc++;
-        esp_err_t nerr = nvs_save_u32(VK_NVS_KEY_NONDISC_SC, s_nondisc_sc);
-        if (nerr == ESP_OK && out_new_count) *out_new_count = s_nondisc_sc;
+        uint32_t next_sc = s_nondisc_sc + 1u;
+        esp_err_t nerr = nvs_save_u32(VK_NVS_KEY_NONDISC_SC, next_sc);
+        if (nerr != ESP_OK) {
+            xSemaphoreGive(s_mutex);
+            return nerr;
+        }
+        s_nondisc_sc = next_sc;
+        if (out_new_count) *out_new_count = s_nondisc_sc;
         xSemaphoreGive(s_mutex);
-        return nerr;
+        return ESP_OK;
     }
     if (!s_fido_key_unlocked) {
         xSemaphoreGive(s_mutex);
@@ -1384,37 +1398,91 @@ esp_err_t vk_fido_store_read_backup_blobs(uint8_t **out_meta, size_t *out_meta_l
     return ESP_OK;
 }
 
+bool vk_fido_store_backup_valid(const uint8_t *meta, size_t meta_len,
+                                const uint8_t *pk, size_t pk_len)
+{
+    bool has_meta = (meta != NULL && meta_len > 0);
+    bool has_pk = (pk != NULL && pk_len > 0);
+    if (!has_meta) {
+        return !has_pk;
+    }
+    if (meta_len != sizeof(vk_fido_meta_file_t)) {
+        return false;
+    }
+    vk_fido_meta_file_t m;
+    memcpy(&m, meta, sizeof(m));
+    if (memcmp(m.magic, VK_FIDO_META_MAGIC, 4) != 0 || m.version != VK_FIDO_FORMAT_VER) {
+        return false;
+    }
+    if (m.pin_kdf_iters > VK_FIDO_PIN_KDF_MAX ||
+        (m.has_pin_wrap && m.pin_kdf_iters < VK_FIDO_PIN_KDF_MIN) ||
+        (m.pin_kdf_iters != 0 && m.pin_kdf_iters < VK_FIDO_PIN_KDF_MIN)) {
+        return false;
+    }
+    if (!has_pk) {
+        return true;
+    }
+    if (pk_len < sizeof(vk_passkeys_prefix_t) + VK_GCM_TAG_LEN) {
+        return false;
+    }
+    vk_passkeys_prefix_t pfx;
+    memcpy(&pfx, pk, sizeof(pfx));
+    if (memcmp(pfx.magic, VK_FIDO_PK_MAGIC, 4) != 0 || pfx.version != VK_FIDO_FORMAT_VER) {
+        return false;
+    }
+    return pfx.cipher_len == pk_len - sizeof(vk_passkeys_prefix_t) - VK_GCM_TAG_LEN;
+}
+
 esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_len,
                                              const uint8_t *pk, size_t pk_len)
 {
+    if (!vk_fido_store_backup_valid(meta, meta_len, pk, pk_len)) {
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if ((!meta || meta_len == 0) && (!pk || pk_len == 0)) {
+        return ESP_OK;
+    }
+
+    vk_fido_meta_file_t new_meta;
+    memcpy(&new_meta, meta, sizeof(new_meta));
+
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (meta && meta_len > 0) {
-        if (meta_len != sizeof(vk_fido_meta_file_t) || memcmp(meta, VK_FIDO_META_MAGIC, 4) != 0) {
-            xSemaphoreGive(s_mutex);
-            return ESP_ERR_INVALID_RESPONSE;
-        }
-        if (write_file_atomic(VK_FIDO_META_TMP_PATH, VK_FIDO_META_PATH, meta, meta_len) != ESP_OK) {
-            xSemaphoreGive(s_mutex);
-            return ESP_FAIL;
-        }
+    /* Ensure on-flash metadata is loaded before checking whether the PIN slot changed */
+    if (!s_meta_loaded) {
         load_meta_locked();
     }
-    if (pk && pk_len > 0) {
-        if (pk_len < sizeof(vk_passkeys_prefix_t) + VK_GCM_TAG_LEN || memcmp(pk, VK_FIDO_PK_MAGIC, 4) != 0) {
-            xSemaphoreGive(s_mutex);
-            return ESP_ERR_INVALID_RESPONSE;
-        }
-        if (write_file_atomic(VK_FIDO_PASSKEYS_TMP_PATH, VK_FIDO_PASSKEYS_PATH, pk, pk_len) != ESP_OK) {
-            xSemaphoreGive(s_mutex);
-            return ESP_FAIL;
-        }
+    bool had_pin = s_meta_loaded && s_meta.has_pin_wrap;
+    bool pin_changed = (new_meta.has_pin_wrap != 0) &&
+                       (!had_pin ||
+                        new_meta.pin_kdf_iters != s_meta.pin_kdf_iters ||
+                        memcmp(new_meta.pin_salt, s_meta.pin_salt, VK_SALT_LEN) != 0 ||
+                        memcmp(new_meta.pin_nonce, s_meta.pin_nonce, VK_GCM_NONCE_LEN) != 0 ||
+                        memcmp(new_meta.pin_wrapped_key, s_meta.pin_wrapped_key, VK_FIDO_KEY_LEN) != 0 ||
+                        memcmp(new_meta.pin_tag, s_meta.pin_tag, VK_GCM_TAG_LEN) != 0);
+
+    if (write_file_atomic(VK_FIDO_META_TMP_PATH, VK_FIDO_META_PATH, meta, meta_len) != ESP_OK) {
+        xSemaphoreGive(s_mutex);
+        return ESP_FAIL;
+    }
+    if (!pk || pk_len == 0) {
+        unlink(VK_FIDO_PASSKEYS_PATH); /* Drop stale passkeys from any previous FIDO_KEY */
+    } else if (write_file_atomic(VK_FIDO_PASSKEYS_TMP_PATH, VK_FIDO_PASSKEYS_PATH, pk, pk_len) != ESP_OK) {
+        xSemaphoreGive(s_mutex);
+        return ESP_FAIL;
+    }
+
+    if (load_meta_locked() != ESP_OK) {
+        memset(&s_meta, 0, sizeof(s_meta));
+        s_meta_loaded = false;
     }
     vk_crypto_zeroize(s_fido_key, sizeof(s_fido_key));
     s_fido_key_unlocked = false;
     s_unlocked_by_pin = false;
     s_passkey_count = 0;
-    s_pin_retries = s_pin_max_retries;
-    nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    if (pin_changed) {
+        s_pin_retries = s_pin_max_retries;
+        nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    }
     xSemaphoreGive(s_mutex);
     return ESP_OK;
 }

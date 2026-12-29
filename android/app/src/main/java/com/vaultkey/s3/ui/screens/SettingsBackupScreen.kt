@@ -57,7 +57,10 @@ import com.vaultkey.s3.ui.theme.JetBrainsMonoFontFamily
 import com.vaultkey.s3.data.AppPreferences
 import com.vaultkey.s3.data.ThemeMode
 import com.vaultkey.s3.data.VaultSessionSnapshot
+import com.vaultkey.s3.protocol.LockState
+import com.vaultkey.s3.transport.TransportType
 import com.vaultkey.s3.ui.BackupTransferState
+import com.vaultkey.s3.ui.components.BootTouchPromptBanner
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,11 +95,19 @@ fun SettingsBackupScreen(
         ) {
             // Backup & Clone Section
             item {
+                val lockedOverBle = session.isConnected &&
+                    session.lockState == LockState.LOCKED &&
+                    session.transportType == TransportType.BLE
                 SettingsGroupCard(title = "Backup & Clone", icon = Icons.Rounded.Shield) {
                     Text(
                         text = "Export an encrypted snapshot to clone onto another dongle.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    BootTouchPromptBanner(
+                        visible = session.waitingForBootTouch,
+                        message = "Tap BOOT within 10s to confirm vault import."
                     )
 
                     if (backupState.inProgress) {
@@ -158,7 +169,7 @@ fun SettingsBackupScreen(
                         }
                         FilledTonalButton(
                             onClick = onImportBackupClick,
-                            enabled = session.isConnected && !backupState.inProgress,
+                            enabled = session.isConnected && !lockedOverBle && !backupState.inProgress,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -172,13 +183,21 @@ fun SettingsBackupScreen(
 
                     if (!session.isConnected) {
                         Text(
-                            text = "Connect a dongle to import, or unlock it to export.",
+                            text = "Connect a dongle to import (BOOT tap required), or unlock it to export.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else if (!session.isUnlocked) {
+                        val helperText = when {
+                            session.lockState == LockState.UNINITIALIZED ->
+                                "Init and import require a physical BOOT tap. Unlock to export."
+                            lockedOverBle ->
+                                "Locked import requires USB-OTG (blocked over BLE). Unlock first, or connect via USB-OTG. Import requires a BOOT tap."
+                            else ->
+                                "Locked import works over USB-OTG with a physical BOOT tap. Unlock to export."
+                        }
                         Text(
-                            text = "Import works while locked or uninitialized. Unlock to export.",
+                            text = helperText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

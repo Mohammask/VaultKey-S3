@@ -89,8 +89,12 @@ class AutofillAuthActivity : FragmentActivity() {
         }
 
         val entryId = intent.getIntExtra(EXTRA_ENTRY_ID, -1)
-        val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
+        val rawWebDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN)
         val pkgName = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+        val trustedBrowser = intent.getBooleanExtra(EXTRA_IS_TRUSTED_BROWSER, false) &&
+            TrustedBrowserVerifier.isTrustedBrowser(this, pkgName)
+        val webDomain = if (trustedBrowser) rawWebDomain else null
+        val matchPackage = if (trustedBrowser) null else pkgName
         val usernameId = intent.getParcelableExtraCompat<AutofillId>(EXTRA_USERNAME_ID)
         val passwordId = intent.getParcelableExtraCompat<AutofillId>(EXTRA_PASSWORD_ID)
 
@@ -108,6 +112,8 @@ class AutofillAuthActivity : FragmentActivity() {
                     requestedEntryId = entryId,
                     webDomain = webDomain,
                     pkgName = pkgName,
+                    matchPackage = matchPackage,
+                    isTrustedBrowser = trustedBrowser,
                     onCredentialFetched = { detail ->
                         returnAutofillDataset(detail, usernameId, passwordId)
                     },
@@ -145,6 +151,8 @@ class AutofillAuthActivity : FragmentActivity() {
         requestedEntryId: Int,
         webDomain: String?,
         pkgName: String?,
+        matchPackage: String?,
+        isTrustedBrowser: Boolean,
         onCredentialFetched: (VaultEntryDetail) -> Unit,
         onCancel: () -> Unit
     ) {
@@ -153,6 +161,7 @@ class AutofillAuthActivity : FragmentActivity() {
         var passwordInput by remember { mutableStateOf("") }
         var isBusy by remember { mutableStateOf(false) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
+        var showAllUnmatched by remember { mutableStateOf(false) }
 
         // If the user already selected a specific unlocked entry from the Autofill dropdown/inline chip,
         // fetch it on demand from the ESP32-S3 immediately and return.
@@ -294,15 +303,55 @@ class AutofillAuthActivity : FragmentActivity() {
                     }
 
                     else -> {
-                        val matches: List<VaultEntrySummary> = remember(session.entries, webDomain, pkgName) {
-                            app.sessionManager.findAutofillMatches(webDomain, pkgName)
-                                .ifEmpty { session.entries }
+                        val matches: List<VaultEntrySummary> = remember(session.entries, webDomain, matchPackage, isTrustedBrowser) {
+                            app.sessionManager.findAutofillMatches(
+                                webDomain = webDomain,
+                                packageName = matchPackage,
+                                isTrustedBrowser = isTrustedBrowser
+                            )
                         }
+                        val entriesToShow = if (matches.isNotEmpty()) {
+                            matches
+                        } else if (showAllUnmatched) {
+                            session.entries
+                        } else {
+                            emptyList()
+                        }
+
+                        if (matches.isEmpty()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (showAllUnmatched) {
+                                        "Warning: $targetLabel did not match any saved entry. Only fill if you trust this site or app."
+                                    } else {
+                                        "No matching entry for $targetLabel"
+                                    },
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                            if (!showAllUnmatched && session.entries.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { showAllUnmatched = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("Show all entries anyway", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            items(matches, key = { it.id }) { entry ->
+                            items(entriesToShow, key = { it.id }) { entry ->
                                 Card(
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -376,6 +425,7 @@ class AutofillAuthActivity : FragmentActivity() {
         const val EXTRA_ENTRY_ID = "extra_entry_id"
         const val EXTRA_WEB_DOMAIN = "extra_web_domain"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
+        const val EXTRA_IS_TRUSTED_BROWSER = "extra_is_trusted_browser"
         const val EXTRA_USERNAME_ID = "extra_username_id"
         const val EXTRA_PASSWORD_ID = "extra_password_id"
     }

@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import android.os.SystemClock
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +29,26 @@ data class ClipboardCountdownState(
  * (API 33+, plus compatibility extra key on older versions) and automatically clears the system
  * clipboard after 15 seconds.
  */
-class SafeClipboardHelper(context: Context) {
+class SafeClipboardHelper internal constructor(
+    context: Context,
+    private val readClipText: (ClipboardManager) -> String?,
+    private val clearClip: (ClipboardManager) -> Unit,
+    private val elapsedRealtimeMs: () -> Long
+) {
+    constructor(context: Context) : this(
+        context = context,
+        readClipText = { cm ->
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        },
+        clearClip = { cm ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                cm.clearPrimaryClip()
+            } else {
+                cm.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        },
+        elapsedRealtimeMs = { SystemClock.elapsedRealtime() }
+    )
 
     private val clipboardManager =
         context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -37,7 +58,9 @@ class SafeClipboardHelper(context: Context) {
     val countdown: StateFlow<ClipboardCountdownState?> = _countdown.asStateFlow()
 
     private var clearJob: Job? = null
-    private var lastCopiedSecret: String? = null
+    private var lastCopiedDigestHex: String? = null
+    private var clearDeadlineElapsedMs: Long? = null
+    private var pendingClearOnForeground: Boolean = false
 
     fun copySensitive(label: String, secretValue: String) {
         val clip = ClipData.newPlainText(label, secretValue)
@@ -50,7 +73,9 @@ class SafeClipboardHelper(context: Context) {
         }
         clip.description.extras = extras
         clipboardManager.setPrimaryClip(clip)
-        lastCopiedSecret = secretValue
+        lastCopiedDigestHex = sha256Hex(secretValue)
+        clearDeadlineElapsedMs = elapsedRealtimeMs() + CLEAR_DELAY_SECONDS * 1_000L
+        pendingClearOnForeground = false
 
         clearJob?.cancel()
         clearJob = scope.launch {
@@ -66,33 +91,66 @@ class SafeClipboardHelper(context: Context) {
         }
     }
 
-    private fun clearIfUnchanged() {
-        val expected = lastCopiedSecret
-        val current = runCatching {
-            clipboardManager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-        }.getOrNull()
-        if (expected != null && current == expected) {
-            clearNow()
+    /**
+     * Re-checks any overdue clipboard clear when the app returns to foreground
+     * (covers Doze-delayed timers or background clear restrictions on OEM builds).
+     */
+    fun onAppForeground() {
+        val deadline = clearDeadlineElapsedMs ?: return
+        if ((pendingClearOnForeground || lastCopiedDigestHex != null) &&
+            elapsedRealtimeMs() >= deadline
+        ) {
+            clearIfUnchanged()
+        }
+    }
+
+    internal fun clearIfUnchanged() {
+        val expectedDigest = lastCopiedDigestHex
+        if (expectedDigest == null) {
+            resetTracking()
+            return
+        }
+
+        // Android 10+ returns null (or throws on some OEM builds) when reading clipboard in background.
+        // Only abort clearing if we can actually read a non-null clip whose content differs.
+        val currentText = runCatching { readClipText(clipboardManager) }.getOrNull()
+
+        if (currentText != null && sha256Hex(currentText) != expectedDigest) {
+            resetTracking()
+            return
+        }
+
+        if (clearPlatformClipboard()) {
+            resetTracking()
         } else {
             clearJob?.cancel()
             clearJob = null
-            lastCopiedSecret = null
+            pendingClearOnForeground = true
             _countdown.value = null
         }
     }
 
     fun clearNow() {
+        clearPlatformClipboard()
+        resetTracking()
+    }
+
+    private fun clearPlatformClipboard(): Boolean {
+        return runCatching { clearClip(clipboardManager) }.isSuccess
+    }
+
+    private fun resetTracking() {
         clearJob?.cancel()
         clearJob = null
-        lastCopiedSecret = null
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                clipboardManager.clearPrimaryClip()
-            } else {
-                clipboardManager.setPrimaryClip(ClipData.newPlainText("", ""))
-            }
-        }
+        lastCopiedDigestHex = null
+        clearDeadlineElapsedMs = null
+        pendingClearOnForeground = false
         _countdown.value = null
+    }
+
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     companion object {

@@ -5,6 +5,7 @@ import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.view.autofill.AutofillManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -60,6 +61,87 @@ data class BackupTransferState(
     val statusText: String? = null,
     val lastVerifiedSha256: String? = null
 )
+
+data class CachedTotp(
+    val code: String,
+    val expiresAtElapsedMs: Long
+) {
+    fun remainingSeconds(nowElapsedMs: Long): Int {
+        val diffMs = expiresAtElapsedMs - nowElapsedMs
+        if (diffMs <= 0L) return 0
+        return ((diffMs + 999L) / 1_000L).toInt().coerceAtLeast(1)
+    }
+
+    fun isExpired(nowElapsedMs: Long): Boolean = nowElapsedMs >= expiresAtElapsedMs
+
+    fun needsRefresh(nowElapsedMs: Long): Boolean = remainingSeconds(nowElapsedMs) <= 1
+
+    fun toTotpResponse(nowElapsedMs: Long): TotpResponse =
+        TotpResponse(code = code, remainingSec = remainingSeconds(nowElapsedMs))
+}
+
+/**
+ * Deadline-backed in-memory TOTP cache so backgrounding/Doze never freezes countdowns
+ * or exposes expired codes as still valid.
+ */
+internal class TotpCache(
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
+) {
+    private val entries = LinkedHashMap<Int, CachedTotp>()
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    @Synchronized
+    fun put(entryId: Int, response: TotpResponse, fetchedAtElapsedMs: Long) {
+        val ttlSec = response.remainingSec.coerceAtLeast(0)
+        if (ttlSec <= 0 || response.code.isBlank()) {
+            entries.remove(entryId)
+            return
+        }
+        entries[entryId] = CachedTotp(
+            code = response.code,
+            expiresAtElapsedMs = fetchedAtElapsedMs + ttlSec * 1_000L
+        )
+    }
+
+    @Synchronized
+    fun getValid(entryId: Int, nowElapsedMs: Long = elapsedRealtimeMs()): TotpResponse? {
+        val cached = entries[entryId] ?: return null
+        if (cached.isExpired(nowElapsedMs)) {
+            entries.remove(entryId)
+            return null
+        }
+        return cached.toTotpResponse(nowElapsedMs)
+    }
+
+    @Synchronized
+    fun needsRefresh(entryId: Int, nowElapsedMs: Long = elapsedRealtimeMs()): Boolean {
+        val cached = entries[entryId] ?: return true
+        return cached.needsRefresh(nowElapsedMs)
+    }
+
+    @Synchronized
+    fun activeSnapshot(
+        activeIds: Set<Int>,
+        nowElapsedMs: Long = elapsedRealtimeMs()
+    ): Map<Int, TotpResponse> {
+        entries.keys.retainAll(activeIds)
+        val out = LinkedHashMap<Int, TotpResponse>(entries.size)
+        val iter = entries.entries.iterator()
+        while (iter.hasNext()) {
+            val (id, cached) = iter.next()
+            if (cached.isExpired(nowElapsedMs)) {
+                iter.remove()
+            } else {
+                out[id] = cached.toTotpResponse(nowElapsedMs)
+            }
+        }
+        return out
+    }
+}
 
 data class VaultUiState(
     val selectedTab: AppTab = AppTab.CONNECT,
@@ -128,6 +210,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private var statusBannerDismissJob: Job? = null
     private var isUiActive: Boolean = true
     private var awaitingSystemPicker: Boolean = false
+    private val totpCache = TotpCache()
 
     init {
         refreshUsbDevice()
@@ -157,6 +240,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     entryLoadJob = null
                     cardTotpLoopJob?.cancel()
                     cardTotpLoopJob = null
+                    totpCache.clear()
                     _uiState.update {
                         val desyncErr = (snap.connectionState as? ConnectionState.Error)?.message
                         it.copy(
@@ -204,7 +288,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
         } else {
             awaitingSystemPicker = false
+            recalculateTotpSnapshot()
             if (sessionState.value.isUnlocked && sessionState.value.entries.any { it.hasTotp }) {
+                startCardTotpLoop()
+            }
+        }
+    }
+
+    fun onAppForeground() {
+        recalculateTotpSnapshot()
+        if (isUiActive && sessionState.value.isUnlocked && sessionState.value.entries.any { it.hasTotp }) {
+            if (cardTotpLoopJob?.isActive != true) {
                 startCardTotpLoop()
             }
         }
@@ -314,7 +408,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     selectedTab = AppTab.VAULT,
-                    statusBanner = "Encrypted X25519 session established & UTC time synced"
+                    statusBanner = null
                 )
             }
         }
@@ -327,7 +421,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     selectedTab = AppTab.VAULT,
-                    statusBanner = "USB-OTG connected • X25519 session active & UTC synced"
+                    statusBanner = null
                 )
             }
         }
@@ -340,7 +434,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     selectedTab = AppTab.VAULT,
-                    statusBanner = "Virtual ESP32-S3 connected (X25519 + AES-256-GCM active)"
+                    statusBanner = null
                 )
             }
         }
@@ -752,11 +846,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openEntryDetail(summary: VaultEntrySummary) {
+        val currentTotp = totpCache.getValid(summary.id)
         _uiState.update {
             it.copy(
                 isLoadingDetail = true,
                 selectedEntryDetail = null,
-                liveTotp = it.totpByEntryId[summary.id],
+                liveTotp = currentTotp,
                 errorBanner = null
             )
         }
@@ -767,19 +862,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isLoadingDetail = false,
                             selectedEntryDetail = detail,
-                            liveTotp = it.totpByEntryId[detail.id]
+                            liveTotp = totpCache.getValid(detail.id)
                         )
                     }
-                    if (detail.hasTotp && _uiState.value.totpByEntryId[detail.id] == null) {
-                        runCatching { sessionManager.getTotp(detail.id) }
-                            .onSuccess { totp ->
-                                _uiState.update { state ->
-                                    state.copy(
-                                        totpByEntryId = state.totpByEntryId + (detail.id to totp),
-                                        liveTotp = if (state.selectedEntryDetail?.id == detail.id) totp else state.liveTotp
-                                    )
-                                }
-                            }
+                    if (detail.hasTotp && totpCache.needsRefresh(detail.id)) {
+                        fetchAndCacheTotp(detail.id)
                     }
                 }
                 .onFailure { err ->
@@ -812,6 +899,45 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun copyEntryTotp(entryId: Int) {
+        val valid = totpCache.getValid(entryId)
+        if (valid != null) {
+            clipboardHelper.copySensitive("2FA Code", valid.code)
+            sessionManager.resetAutoLockTimer()
+            return
+        }
+        recalculateTotpSnapshot()
+        viewModelScope.launch {
+            val fresh = fetchAndCacheTotp(entryId)
+            if (fresh != null && fresh.remainingSec > 0) {
+                clipboardHelper.copySensitive("2FA Code", fresh.code)
+                sessionManager.resetAutoLockTimer()
+            } else if (sessionState.value.isUnlocked) {
+                _uiState.update { it.copy(errorBanner = "Could not refresh 2FA code from dongle.") }
+            }
+        }
+    }
+
+    private suspend fun fetchAndCacheTotp(entryId: Int): TotpResponse? {
+        val fetchStartMs = SystemClock.elapsedRealtime()
+        val fetched = runCatching { sessionManager.getTotp(entryId) }.getOrNull() ?: return null
+        totpCache.put(entryId, fetched, fetchStartMs)
+        recalculateTotpSnapshot()
+        return totpCache.getValid(entryId)
+    }
+
+    private fun recalculateTotpSnapshot() {
+        val activeIds = sessionState.value.entries.filter { it.hasTotp }.map { it.id }.toSet()
+        val snapshot = totpCache.activeSnapshot(activeIds)
+        _uiState.update { state ->
+            val detailId = state.selectedEntryDetail?.id
+            state.copy(
+                totpByEntryId = snapshot,
+                liveTotp = if (detailId != null) snapshot[detailId] else null
+            )
+        }
+    }
+
     private fun startCardTotpLoop() {
         if (cardTotpLoopJob?.isActive == true) return
         cardTotpLoopJob = viewModelScope.launch {
@@ -819,47 +945,33 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 val totpEntries = sessionState.value.entries.filter { it.hasTotp }
                 if (totpEntries.isEmpty()) break
 
-                val currentMap = _uiState.value.totpByEntryId
-                val needsFetch = totpEntries.filter { entry ->
-                    val existing = currentMap[entry.id]
-                    existing == null || existing.remainingSec <= 1
-                }
+                recalculateTotpSnapshot()
+                val nowMs = SystemClock.elapsedRealtime()
+                val needsFetch = totpEntries.filter { entry -> totpCache.needsRefresh(entry.id, nowMs) }
 
                 for (entry in needsFetch) {
                     if (!isActive || !isUiActive || !sessionState.value.isUnlocked) break
-                    val fetched = runCatching { sessionManager.getTotp(entry.id) }.getOrNull()
-                    if (fetched != null) {
-                        _uiState.update { state ->
-                            val updatedMap = state.totpByEntryId + (entry.id to fetched)
-                            state.copy(
-                                totpByEntryId = updatedMap,
-                                liveTotp = if (state.selectedEntryDetail?.id == entry.id) fetched else state.liveTotp
-                            )
-                        }
-                    } else if (!sessionState.value.timeSynced) {
+                    val refreshed = fetchAndCacheTotp(entry.id)
+                    if (refreshed == null && !sessionState.value.timeSynced) {
                         break
                     }
                 }
 
-                delay(1_000L)
-                if (!isActive || !sessionState.value.isUnlocked) break
-                _uiState.update { state ->
-                    val activeIds = sessionState.value.entries.filter { it.hasTotp }.map { it.id }.toSet()
-                    val ticked = state.totpByEntryId
-                        .filterKeys { it in activeIds }
-                        .mapValues { (_, v) -> v.copy(remainingSec = (v.remainingSec - 1).coerceAtLeast(0)) }
-                    val detailId = state.selectedEntryDetail?.id
-                    state.copy(
-                        totpByEntryId = ticked,
-                        liveTotp = if (detailId != null) ticked[detailId] else null
-                    )
-                }
+                delay(500L)
+                if (!isActive || !isUiActive || !sessionState.value.isUnlocked) break
+                recalculateTotpSnapshot()
             }
         }
     }
 
     fun triggerAutoType(entryId: Int, mode: AutoTypeMode, requireTouch: Boolean) {
         val winAlt = preferences.value.winAltAutoType
+        if (mode == AutoTypeMode.TOTP_ONLY) {
+            recalculateTotpSnapshot()
+            if (totpCache.needsRefresh(entryId)) {
+                viewModelScope.launch { fetchAndCacheTotp(entryId) }
+            }
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(errorBanner = null, statusBanner = null) }
             runCatching { sessionManager.autoType(entryId, mode, requireTouch, winAltMode = winAlt) }

@@ -384,7 +384,8 @@ class DongleClient(
     suspend fun importEncryptedVault(
         encryptedBlob: ByteArray,
         chunkSize: Int = ProtocolConstants.BACKUP_DEFAULT_CHUNK_SIZE,
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onAwaitingBootTouch: (() -> Unit)? = null
     ): String {
         require(encryptedBlob.isNotEmpty()) { "Backup file is empty" }
         val sha256 = sha256Hex(encryptedBlob)
@@ -401,6 +402,9 @@ class DongleClient(
             ByteBuffer.wrap(chunkPayload, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(offset)
             System.arraycopy(encryptedBlob, offset, chunkPayload, 4, sliceLen)
 
+            if (end >= encryptedBlob.size) {
+                onAwaitingBootTouch?.invoke()
+            }
             sendCommandRaw(
                 opcode = Opcode.CMD_IMPORT_CHUNK,
                 body = chunkPayload,

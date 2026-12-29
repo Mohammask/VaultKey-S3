@@ -59,3 +59,8 @@ CONFIG_LITTLEFS_SPIFFS_COMPAT=n
 # Development Policy: NEVER enable Secure Boot or Flash Encryption / eFuse locks
 CONFIG_SECURE_BOOT=n
 CONFIG_SECURE_FLASH_ENC_ENABLED=n
+
+# Limit JSON nesting and enable compiler + hardware stack overflow protection
+CONFIG_CJSON_NESTING_LIMIT=8
+CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y

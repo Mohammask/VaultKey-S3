@@ -288,13 +288,16 @@ fun ClipboardClearBanner(
                         progress = {
                             (countdown.remainingSeconds.toFloat() / countdown.totalSeconds.toFloat()).coerceIn(0f, 1f)
                         },
+                        color = MaterialTheme.colorScheme.secondary,
+                        trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.16f),
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(end = 6.dp)
                             .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = MaterialTheme.colorScheme.secondary,
-                        trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.16f)
+                            .clip(RoundedCornerShape(2.dp))
                     )
                 }
             }
@@ -305,6 +308,7 @@ fun ClipboardClearBanner(
 @Composable
 fun BootTouchPromptBanner(
     visible: Boolean,
+    message: String = "Tap BOOT within 10s to confirm Auto-Type.",
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(visible = visible, modifier = modifier) {
@@ -337,7 +341,7 @@ fun BootTouchPromptBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Tap BOOT within 10s to confirm Auto-Type.",
+                        text = message,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                     )

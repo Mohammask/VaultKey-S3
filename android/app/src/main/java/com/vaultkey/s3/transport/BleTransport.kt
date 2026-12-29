@@ -7,15 +7,18 @@ import com.vaultkey.s3.protocol.FrameCodec
 import com.vaultkey.s3.protocol.FrameReassembler
 import com.vaultkey.s3.protocol.ProtocolConstants
 import com.vaultkey.s3.protocol.ProtocolFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,76 +89,90 @@ class BleTransport(
         disconnect()
         _connectionState.value = ConnectionState.Connecting(deviceName)
         try {
-            val client = ClientBleGatt.connect(
-                context = context.applicationContext,
-                macAddress = deviceAddress,
-                scope = scope,
-                options = BleGattConnectOptions(autoConnect = false)
-            )
-            gattClient = client
+            withTimeout(CONNECT_TIMEOUT_MS) {
+                val client = ClientBleGatt.connect(
+                    context = context.applicationContext,
+                    macAddress = deviceAddress,
+                    scope = scope,
+                    options = BleGattConnectOptions(autoConnect = false)
+                )
+                gattClient = client
 
-            if (!client.isConnected) {
-                throw IllegalStateException("Failed to establish BLE GATT link with $deviceName")
+                if (!client.isConnected) {
+                    throw IllegalStateException("Failed to establish BLE GATT link with $deviceName")
+                }
+
+                // Request preferred 517-byte ATT MTU per PROTOCOL.md 1.1, but cap chunk size to 180B
+                // to match NimBLE single-mbuf ACL packets cleanly without link-layer fragmentation.
+                val negotiatedMtu = runCatching {
+                    client.requestMtu(ProtocolConstants.BLE_PREFERRED_MTU)
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    23
+                }
+                negotiatedMtuValue = negotiatedMtu
+                negotiatedPayloadChunkSize = (negotiatedMtu - 3)
+                    .coerceIn(ProtocolConstants.BLE_MIN_CHUNK_SIZE, MAX_BLE_CHUNK_BYTES)
+
+                val services = client.discoverServices()
+                val vaultService = services.findService(ProtocolConstants.BLE_SERVICE_UUID)
+                    ?: throw IllegalStateException("VaultKey GATT service ${ProtocolConstants.BLE_SERVICE_UUID} not found")
+
+                val rx = vaultService.findCharacteristic(ProtocolConstants.BLE_RX_CHAR_UUID)
+                    ?: throw IllegalStateException("VaultKey RX characteristic not found")
+                val tx = vaultService.findCharacteristic(ProtocolConstants.BLE_TX_CHAR_UUID)
+                    ?: throw IllegalStateException("VaultKey TX characteristic not found")
+
+                rxCharacteristic = rx
+                txCharacteristic = tx
+                reassembler.reset()
+
+                // Observe TX notifications with an unlimited buffer so rapid multi-chunk frames never drop
+                val notifyReady = CompletableDeferred<Unit>()
+                notificationJob = tx.getNotifications()
+                    .onStart { notifyReady.complete(Unit) }
+                    .buffer(Channel.UNLIMITED)
+                    .onEach { packet ->
+                        lastRxChunks.incrementAndGet()
+                        lastRxRawBytes.addAndGet(packet.value.size)
+                        val frames = reassembler.feed(packet.value)
+                        for (frame in frames) {
+                            _incomingFrames.emit(frame)
+                        }
+                    }
+                    .catch { err ->
+                        _connectionState.value = ConnectionState.Error(
+                            err.message ?: "BLE notification stream interrupted"
+                        )
+                    }
+                    .launchIn(scope)
+                notifyReady.await()
+                // Allow CCCD enable write to finish before sending the first command frame
+                delay(100L)
+
+                stateJob = client.connectionStateWithStatus
+                    .onEach { stateWithStatus ->
+                        if (stateWithStatus?.state == GattConnectionState.STATE_DISCONNECTED) {
+                            _connectionState.value = ConnectionState.Disconnected
+                        }
+                    }
+                    .launchIn(scope)
+
+                _connectionState.value = ConnectionState.Connected(
+                    label = deviceName,
+                    transportType = TransportType.BLE,
+                    negotiatedMtu = negotiatedMtu
+                )
             }
-
-            // Request preferred 517-byte ATT MTU per PROTOCOL.md 1.1, but cap chunk size to 180B
-            // to match NimBLE single-mbuf ACL packets cleanly without link-layer fragmentation.
-            val negotiatedMtu = runCatching {
-                client.requestMtu(ProtocolConstants.BLE_PREFERRED_MTU)
-            }.getOrDefault(23)
-            negotiatedMtuValue = negotiatedMtu
-            negotiatedPayloadChunkSize = (negotiatedMtu - 3)
-                .coerceIn(ProtocolConstants.BLE_MIN_CHUNK_SIZE, MAX_BLE_CHUNK_BYTES)
-
-            val services = client.discoverServices()
-            val vaultService = services.findService(ProtocolConstants.BLE_SERVICE_UUID)
-                ?: throw IllegalStateException("VaultKey GATT service ${ProtocolConstants.BLE_SERVICE_UUID} not found")
-
-            val rx = vaultService.findCharacteristic(ProtocolConstants.BLE_RX_CHAR_UUID)
-                ?: throw IllegalStateException("VaultKey RX characteristic not found")
-            val tx = vaultService.findCharacteristic(ProtocolConstants.BLE_TX_CHAR_UUID)
-                ?: throw IllegalStateException("VaultKey TX characteristic not found")
-
-            rxCharacteristic = rx
-            txCharacteristic = tx
-            reassembler.reset()
-
-            // Observe TX notifications with an unlimited buffer so rapid multi-chunk frames never drop
-            val notifyReady = CompletableDeferred<Unit>()
-            notificationJob = tx.getNotifications()
-                .onStart { notifyReady.complete(Unit) }
-                .buffer(Channel.UNLIMITED)
-                .onEach { packet ->
-                    lastRxChunks.incrementAndGet()
-                    lastRxRawBytes.addAndGet(packet.value.size)
-                    val frames = reassembler.feed(packet.value)
-                    for (frame in frames) {
-                        _incomingFrames.emit(frame)
-                    }
-                }
-                .catch { err ->
-                    _connectionState.value = ConnectionState.Error(
-                        err.message ?: "BLE notification stream interrupted"
-                    )
-                }
-                .launchIn(scope)
-            notifyReady.await()
-            // Allow CCCD enable write to finish before sending the first command frame
-            delay(100L)
-
-            stateJob = client.connectionStateWithStatus
-                .onEach { stateWithStatus ->
-                    if (stateWithStatus?.state == GattConnectionState.STATE_DISCONNECTED) {
-                        _connectionState.value = ConnectionState.Disconnected
-                    }
-                }
-                .launchIn(scope)
-
-            _connectionState.value = ConnectionState.Connected(
-                label = deviceName,
-                transportType = TransportType.BLE,
-                negotiatedMtu = negotiatedMtu
-            )
+        } catch (e: TimeoutCancellationException) {
+            cleanup()
+            val msg = "Timed out connecting to $deviceName. Please try again."
+            _connectionState.value = ConnectionState.Error(msg)
+            throw IllegalStateException(msg, e)
+        } catch (e: CancellationException) {
+            cleanup()
+            _connectionState.value = ConnectionState.Disconnected
+            throw e
         } catch (e: Exception) {
             cleanup()
             _connectionState.value = ConnectionState.Error(e.message ?: "BLE connection failed")
@@ -205,8 +222,10 @@ class BleTransport(
         notificationJob = null
         stateJob?.cancel()
         stateJob = null
-        runCatching { gattClient?.disconnect() }
+        val client = gattClient
         gattClient = null
+        runCatching { client?.disconnect() }
+        runCatching { client?.close() }
         rxCharacteristic = null
         txCharacteristic = null
         reassembler.reset()
@@ -214,6 +233,7 @@ class BleTransport(
     }
 
     companion object {
+        private const val CONNECT_TIMEOUT_MS = 15_000L
         private const val MAX_BLE_CHUNK_BYTES = 180
 
         /**

@@ -101,6 +101,8 @@ fun VaultKeyApp(
                 Lifecycle.Event.ON_START -> viewModel.setUiActive(true)
                 Lifecycle.Event.ON_STOP -> viewModel.setUiActive(false)
                 Lifecycle.Event.ON_RESUME -> {
+                    viewModel.clipboardHelper.onAppForeground()
+                    viewModel.onAppForeground()
                     viewModel.refreshAutofillStatus()
                     viewModel.refreshUsbDevice()
                 }
@@ -439,6 +441,7 @@ fun VaultKeyApp(
                                             onEditEntryClick = { viewModel.openEditEntryEditor(it) },
                                             onDeleteEntry = { viewModel.deleteEntry(it) },
                                             onCopyEntryPassword = { viewModel.copyEntryPassword(it) },
+                                            onCopyEntryTotp = { id -> viewModel.copyEntryTotp(id) },
                                             onCopySensitive = { label, value -> viewModel.copySensitive(label, value) },
                                             onTriggerAutoType = { id, mode, requireTouch ->
                                                 viewModel.triggerAutoType(id, mode, requireTouch)
