@@ -24,6 +24,9 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
+### Optional touch pad
+`CONFIG_VAULTKEY_TOUCH_PAD=y` accepts a touch on a bare metal pad (for example a coin soldered to `GPIO 1`) as an alternative to pressing `BOOT`. It only approves pending requests; locking still needs a 3 s `BOOT` press. Keep the pad untouched while plugging in, because the untouched level is measured at startup. If it reacts too easily, raise `CONFIG_VAULTKEY_TOUCH_PAD_THRESHOLD_PERCENT`.
+
 ## Security & USB Composite Summary
 - **Session Tunnel:** Constant-time RFC 7748 `X25519` + `HKDF-SHA256` (`"VaultKey-Session-v1"`) + `AES-256-GCM` with monotonic directional nonces (`direction_prefix (4B LE) || msg_counter (8B LE)`).
 - **Vault at Rest:** Hardware-midstate `PBKDF2-HMAC-SHA256` (100,000 iterations) wraps a random 256-bit `VEK` in internal SRAM (zeroized on lock, timeout, disconnect, or 3 s `BOOT` hold). Up to 256 encrypted logins and 64 discoverable Passkeys.

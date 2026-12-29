@@ -1,5 +1,6 @@
 #include "vk_ux.h"
 #include "vk_protocol.h"
+#include "vk_touch_pad.h"
 #include "board_config.h"
 
 #include "driver/gpio.h"
@@ -18,11 +19,16 @@ static const char *TAG = "vk_ux";
 #define TOUCH_EVT_BIT               BIT0
 #define LONG_PRESS_LOCK_MS          3000u
 #define POLL_INTERVAL_MS            20u
+#define PAD_RELEASED_MS             100u
+#define PAD_TOUCHED_MS              100u
 #define WINK_DURATION_US            600000LL
 
 static volatile vk_led_state_t s_led_state = VK_LED_STATE_LOCKED;
 static volatile bool s_touch_pending = false;
 static volatile bool s_touch_fido_style = false;
+#ifdef CONFIG_VAULTKEY_TOUCH_PAD
+static volatile uint32_t s_touch_request = 0; /* Changes for every new request */
+#endif
 static volatile int64_t s_wink_until_us = 0;
 static EventGroupHandle_t s_touch_eg = NULL;
 static vk_ux_long_press_cb_t s_long_press_cb = NULL;
@@ -60,6 +66,11 @@ static void vk_ux_task(void *arg)
     uint32_t pressed_ms = 0;
     bool was_pressed = false;
     bool long_fired = false;
+#ifdef CONFIG_VAULTKEY_TOUCH_PAD
+    uint32_t pad_released_ms = 0;
+    uint32_t pad_touched_ms = 0;
+    uint32_t pad_request = 0;
+#endif
 
     while (1) {
         /* 1. Poll BOOT button (active-low) */
@@ -90,6 +101,28 @@ static void vk_ux_task(void *arg)
             pressed_ms = 0;
             long_fired = false;
         }
+
+#ifdef CONFIG_VAULTKEY_TOUCH_PAD
+        /* Touch pad: after a request arrives the pad must first read untouched, then be
+         * held. A resting finger or a stuck pad therefore never approves anything. */
+        bool pad_touched = vk_touch_pad_is_touched();
+        if (!s_touch_pending || pad_request != s_touch_request) {
+            pad_request = s_touch_request;
+            pad_released_ms = 0;
+            pad_touched_ms = 0;
+        } else if (!pad_touched) {
+            pad_released_ms += POLL_INTERVAL_MS;
+            pad_touched_ms = 0;
+        } else if (pad_released_ms >= PAD_RELEASED_MS) {
+            pad_touched_ms += POLL_INTERVAL_MS;
+            if (pad_touched_ms >= PAD_TOUCHED_MS) {
+                s_touch_pending = false;
+                xEventGroupSetBits(s_touch_eg, TOUCH_EVT_BIT);
+            }
+        } else {
+            pad_released_ms = 0;
+        }
+#endif
 
         /* 2. Update Status LED per PROTOCOL.md Section 5 */
         int64_t now_us = esp_timer_get_time();
@@ -204,6 +237,13 @@ esp_err_t vk_ux_init(vk_ux_long_press_cb_t on_long_press_lock)
     led_hw_set_gpio(false);
 #endif
 
+#ifdef CONFIG_VAULTKEY_TOUCH_PAD
+    esp_err_t pad_err = vk_touch_pad_init();
+    if (pad_err != ESP_OK) {
+        ESP_LOGE(TAG, "Touch pad unavailable (%s); use BOOT", esp_err_to_name(pad_err));
+    }
+#endif
+
     BaseType_t ok = xTaskCreate(vk_ux_task, "vk_ux", 3072, NULL, 4, NULL);
     return (ok == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
 }
@@ -244,6 +284,9 @@ bool vk_ux_wait_for_touch_cancellable(uint32_t timeout_ms,
 {
     xEventGroupClearBits(s_touch_eg, TOUCH_EVT_BIT);
     s_touch_fido_style = fido_cyan_led;
+#ifdef CONFIG_VAULTKEY_TOUCH_PAD
+    s_touch_request++;
+#endif
     s_touch_pending = true;
     s_led_state = fido_cyan_led ? VK_LED_STATE_WAIT_FIDO_TOUCH : VK_LED_STATE_WAIT_TOUCH;
 
