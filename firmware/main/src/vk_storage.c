@@ -92,6 +92,7 @@ static uint8_t *s_import_buf = NULL;
 static uint32_t s_import_total_size = 0;
 static uint32_t s_import_received = 0;
 static uint8_t s_import_expected_sha256[32];
+static bool s_import_complete = false;
 
 static void *vk_alloc_staging(size_t size)
 {
@@ -140,6 +141,7 @@ static void vk_free_import_buf(void)
         free(s_import_buf);
         s_import_buf = NULL;
     }
+    s_import_complete = false;
     s_import_total_size = 0;
     s_import_received = 0;
     s_import_owner = -1;
@@ -152,6 +154,7 @@ static void vk_lock_all_locked(void)
     memset(s_session_unlocked, 0, sizeof(s_session_unlocked));
     vk_fido_store_on_vault_locked();
     vk_free_export_buf();
+    vk_free_import_buf();
     if (s_autolock_timer) {
         esp_timer_stop(s_autolock_timer);
     }
@@ -763,6 +766,7 @@ vk_status_t vk_storage_unlock(vk_transport_id_t transport, const char *password,
     memcpy(s_vek, candidate_vek, VK_VEK_LEN);
     vk_crypto_zeroize(candidate_vek, sizeof(candidate_vek));
 
+    vk_free_import_buf(); /* Drop any pending import once the owner unlocks */
     s_fail_count = 0;
     s_blocked_until_us = 0;
     vk_nvs_save_fail_count(0);
@@ -1467,6 +1471,103 @@ static bool vk_parse_hex_sha256(const char *hex, uint8_t out[32])
     return true;
 }
 
+typedef struct {
+    uint16_t ver;
+    const uint8_t *hdr;
+    uint32_t hdr_len;
+    const uint8_t *ent;
+    uint32_t ent_len;
+    const uint8_t *fmeta;
+    uint32_t fmeta_len;
+    const uint8_t *fpk;
+    uint32_t fpk_len;
+} vk_backup_t;
+
+static bool vk_parse_backup(const uint8_t *buf, uint32_t total_size, vk_backup_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!buf || total_size < 16u + sizeof(vk_vault_header_t)) {
+        return false;
+    }
+
+    uint16_t ver = vk_read_u16_le(buf + 4);
+    uint32_t hdr_len = vk_read_u32_le(buf + 8);
+    if (memcmp(buf, VK_BAK_MAGIC, 4) != 0 || (ver != 1u && ver != 2u) ||
+        hdr_len != sizeof(vk_vault_header_t) || total_size < 16u + hdr_len) {
+        return false;
+    }
+
+    const uint8_t *hdr_ptr = buf + 12;
+    uint32_t ent_len = vk_read_u32_le(buf + 12 + hdr_len);
+    size_t ent_avail = total_size - 16u - hdr_len;
+    if (ent_len > ent_avail ||
+        ent_len < sizeof(vk_entries_prefix_t) + VK_GCM_TAG_LEN) {
+        return false;
+    }
+    size_t after_ent = 16u + hdr_len + ent_len;
+    const uint8_t *ent_ptr = buf + 16 + hdr_len;
+
+    const uint8_t *fmeta_ptr = NULL;
+    uint32_t fmeta_len = 0;
+    const uint8_t *fpk_ptr = NULL;
+    uint32_t fpk_len = 0;
+    if (ver == 1u) {
+        if (after_ent != total_size) {
+            return false;
+        }
+    } else {
+        if (total_size - after_ent < 8u) {
+            return false;
+        }
+        size_t pos = after_ent;
+        fmeta_len = vk_read_u32_le(buf + pos);
+        pos += 4;
+        if (fmeta_len > (total_size - pos - 4u)) {
+            return false;
+        }
+        fmeta_ptr = (fmeta_len > 0) ? (buf + pos) : NULL;
+        pos += fmeta_len;
+        fpk_len = vk_read_u32_le(buf + pos);
+        pos += 4;
+        if (fpk_len != (total_size - pos)) {
+            return false;
+        }
+        fpk_ptr = (fpk_len > 0) ? (buf + pos) : NULL;
+    }
+
+    if (memcmp(hdr_ptr, VK_HDR_MAGIC, 4) != 0 || memcmp(ent_ptr, VK_ENT_MAGIC, 4) != 0) {
+        return false;
+    }
+
+    out->ver = ver;
+    out->hdr = hdr_ptr;
+    out->hdr_len = hdr_len;
+    out->ent = ent_ptr;
+    out->ent_len = ent_len;
+    out->fmeta = fmeta_ptr;
+    out->fmeta_len = fmeta_len;
+    out->fpk = fpk_ptr;
+    out->fpk_len = fpk_len;
+    return true;
+}
+
+/*
+ * Locked vaults cannot be overwritten over BLE. Unlocked vaults accept import only
+ * from the owning session. Uninitialized vaults allow either transport; the caller
+ * enforces physical BOOT confirmation before commit.
+ */
+static bool vk_import_allowed_locked(vk_transport_id_t transport)
+{
+    switch (s_lock_state) {
+    case VK_LOCK_STATE_UNLOCKED:
+        return vk_session_has_access_locked(transport);
+    case VK_LOCK_STATE_LOCKED:
+        return transport == VK_TRANSPORT_USB;
+    default:
+        return true;
+    }
+}
+
 vk_status_t vk_storage_import_begin(vk_transport_id_t transport, uint32_t total_size, const char *sha256_hex)
 {
     uint8_t expected[32];
@@ -1477,8 +1578,11 @@ vk_status_t vk_storage_import_begin(vk_transport_id_t transport, uint32_t total_
     }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    /* Allow cold-cloning when UNINIT/LOCKED, or import from the owning session when UNLOCKED */
-    if (s_lock_state == VK_LOCK_STATE_UNLOCKED && !s_session_unlocked[transport]) {
+    if (!vk_import_allowed_locked(transport)) {
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_LOCKED;
+    }
+    if (s_import_buf && s_import_owner != (int)transport) {
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_LOCKED;
     }
@@ -1504,14 +1608,20 @@ vk_status_t vk_storage_import_chunk(vk_transport_id_t transport, uint32_t offset
     if (out_completed) {
         *out_completed = false;
     }
+    if (!vk_is_valid_transport(transport)) {
+        return VK_STATUS_ERR_BAD_FORMAT;
+    }
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (s_lock_state == VK_LOCK_STATE_UNLOCKED && !vk_session_has_access_locked(transport)) {
+    if (!vk_import_allowed_locked(transport)) {
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_LOCKED;
     }
-    if (!s_import_buf || s_import_owner != (int)transport || data_len == 0 ||
-        offset != s_import_received || data_len > s_import_total_size - offset) {
+    if (!s_import_buf || s_import_complete || s_import_owner != (int)transport) {
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_BAD_FORMAT;
+    }
+    if (!data || data_len == 0 || offset != s_import_received || data_len > s_import_total_size - offset) {
         vk_free_import_buf();
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_BAD_FORMAT;
@@ -1525,7 +1635,7 @@ vk_status_t vk_storage_import_chunk(vk_transport_id_t transport, uint32_t offset
         return VK_STATUS_OK;
     }
 
-    /* Final chunk received: verify SHA-256 and internal snapshot structure before atomic write */
+    /* Final chunk received: verify SHA-256 and structure before caller waits for BOOT confirmation */
     uint8_t actual_sha[32];
     esp_err_t err = vk_crypto_sha256(s_import_buf, s_import_total_size, actual_sha);
     if (err != ESP_OK || !vk_crypto_ct_equal(actual_sha, s_import_expected_sha256, 32)) {
@@ -1534,78 +1644,61 @@ vk_status_t vk_storage_import_chunk(vk_transport_id_t transport, uint32_t offset
         return VK_STATUS_ERR_BAD_FORMAT;
     }
 
-    uint16_t ver = vk_read_u16_le(s_import_buf + 4);
-    uint32_t hdr_len = vk_read_u32_le(s_import_buf + 8);
-    if (memcmp(s_import_buf, VK_BAK_MAGIC, 4) != 0 || (ver != 1u && ver != 2u) ||
-        hdr_len != sizeof(vk_vault_header_t) || s_import_total_size < 16u + hdr_len) {
+    vk_backup_t bak;
+    if (!vk_parse_backup(s_import_buf, s_import_total_size, &bak)) {
         vk_free_import_buf();
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_BAD_FORMAT;
     }
 
-    const uint8_t *hdr_ptr = s_import_buf + 12;
-    uint32_t ent_len = vk_read_u32_le(s_import_buf + 12 + hdr_len);
-    size_t ent_avail = s_import_total_size - 16u - hdr_len;
-    if (ent_len > ent_avail ||
-        ent_len < sizeof(vk_entries_prefix_t) + VK_GCM_TAG_LEN) {
-        vk_free_import_buf();
+    s_import_complete = true;
+    if (out_completed) {
+        *out_completed = true;
+    }
+    xSemaphoreGive(s_mutex);
+    return VK_STATUS_OK;
+}
+
+vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
+{
+    if (!vk_is_valid_transport(transport)) {
+        return VK_STATUS_ERR_BAD_FORMAT;
+    }
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (!vk_import_allowed_locked(transport)) {
+        if (s_import_owner == (int)transport) {
+            vk_free_import_buf();
+        }
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_LOCKED;
+    }
+    if (!s_import_buf || !s_import_complete || s_import_owner != (int)transport) {
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_BAD_FORMAT;
     }
-    size_t after_ent = 16u + hdr_len + ent_len;
-    const uint8_t *ent_ptr = s_import_buf + 16 + hdr_len;
-
-    const uint8_t *fmeta_ptr = NULL;
-    uint32_t fmeta_len = 0;
-    const uint8_t *fpk_ptr = NULL;
-    uint32_t fpk_len = 0;
-    if (ver == 1u) {
-        if (after_ent != s_import_total_size) {
-            vk_free_import_buf();
-            xSemaphoreGive(s_mutex);
-            return VK_STATUS_ERR_BAD_FORMAT;
-        }
-    } else {
-        if (s_import_total_size - after_ent < 8u) {
-            vk_free_import_buf();
-            xSemaphoreGive(s_mutex);
-            return VK_STATUS_ERR_BAD_FORMAT;
-        }
-        size_t pos = after_ent;
-        fmeta_len = vk_read_u32_le(s_import_buf + pos);
-        pos += 4;
-        if (fmeta_len > (s_import_total_size - pos - 4u)) {
-            vk_free_import_buf();
-            xSemaphoreGive(s_mutex);
-            return VK_STATUS_ERR_BAD_FORMAT;
-        }
-        fmeta_ptr = (fmeta_len > 0) ? (s_import_buf + pos) : NULL;
-        pos += fmeta_len;
-        fpk_len = vk_read_u32_le(s_import_buf + pos);
-        pos += 4;
-        if (fpk_len != (s_import_total_size - pos)) {
-            vk_free_import_buf();
-            xSemaphoreGive(s_mutex);
-            return VK_STATUS_ERR_BAD_FORMAT;
-        }
-        fpk_ptr = (fpk_len > 0) ? (s_import_buf + pos) : NULL;
+    if (!touched) {
+        vk_free_import_buf();
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_TOUCH_TMO;
     }
 
-    if (memcmp(hdr_ptr, VK_HDR_MAGIC, 4) != 0 || memcmp(ent_ptr, VK_ENT_MAGIC, 4) != 0) {
+    vk_backup_t bak;
+    if (!vk_parse_backup(s_import_buf, s_import_total_size, &bak)) {
         vk_free_import_buf();
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_BAD_FORMAT;
     }
 
-    if (vk_write_file_atomic(VK_HDR_TMP_PATH, VK_HDR_PATH, hdr_ptr, hdr_len) != ESP_OK ||
-        vk_write_file_atomic(VK_ENT_TMP_PATH, VK_ENT_PATH, ent_ptr, ent_len) != ESP_OK) {
+    if (vk_write_file_atomic(VK_HDR_TMP_PATH, VK_HDR_PATH, bak.hdr, bak.hdr_len) != ESP_OK ||
+        vk_write_file_atomic(VK_ENT_TMP_PATH, VK_ENT_PATH, bak.ent, bak.ent_len) != ESP_OK) {
         vk_free_import_buf();
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_STORAGE;
     }
 
-    if (ver == 2u && (fmeta_ptr || fpk_ptr)) {
-        if (vk_fido_store_restore_backup_blobs(fmeta_ptr, fmeta_len, fpk_ptr, fpk_len) != ESP_OK) {
+    if (bak.ver == 2u && (bak.fmeta || bak.fpk)) {
+        if (vk_fido_store_restore_backup_blobs(bak.fmeta, bak.fmeta_len, bak.fpk, bak.fpk_len) != ESP_OK) {
             vk_free_import_buf();
             xSemaphoreGive(s_mutex);
             return VK_STATUS_ERR_BAD_FORMAT;
@@ -1619,9 +1712,6 @@ vk_status_t vk_storage_import_chunk(vk_transport_id_t transport, uint32_t offset
     vk_lock_all_locked();
     s_lock_state = VK_LOCK_STATE_LOCKED;
 
-    if (out_completed) {
-        *out_completed = true;
-    }
     xSemaphoreGive(s_mutex);
     return VK_STATUS_OK;
 }
