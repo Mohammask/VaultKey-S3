@@ -10,57 +10,121 @@ import androidx.annotation.RequiresApi
 data class ParsedAutofillRequest(
     val packageName: String?,
     val webDomain: String?,
+    val webScheme: String? = null,
     val usernameId: AutofillId?,
     val passwordId: AutofillId?
 ) {
     val hasFillableFields: Boolean
         get() = usernameId != null || passwordId != null
+
+    val effectiveWebTarget: String?
+        get() = DomainMatcher.formatTargetDomain(webDomain, webScheme)
 }
 
 /**
- * Inspects Android [AssistStructure] nodes to detect web domains, Android package names,
- * and username/email/password autofill fields.
+ * Inspects Android [AssistStructure] nodes to detect username/email/password autofill fields
+ * and the web domain scoped strictly to the target input node's ancestor chain.
  */
 @RequiresApi(Build.VERSION_CODES.O)
 object AssistStructureParser {
 
+    private data class CandidateNode(
+        val id: AutofillId,
+        val windowIndex: Int,
+        val webDomain: String?,
+        val webScheme: String?,
+        val isFocused: Boolean
+    )
+
     fun parse(structure: AssistStructure): ParsedAutofillRequest {
-        var detectedPackage: String? = structure.activityComponent?.packageName
-        var detectedDomain: String? = null
-        var usernameId: AutofillId? = null
-        var passwordId: AutofillId? = null
+        val activityPackage = structure.activityComponent?.packageName
+        val passwordCandidates = mutableListOf<CandidateNode>()
+        val usernameCandidates = mutableListOf<CandidateNode>()
 
         for (i in 0 until structure.windowNodeCount) {
             val root = structure.getWindowNodeAt(i).rootViewNode ?: continue
-            traverse(root) { node ->
-                if (detectedDomain.isNullOrBlank() && !node.webDomain.isNullOrBlank()) {
-                    detectedDomain = node.webDomain
-                }
-                if (detectedPackage.isNullOrBlank() && !node.idPackage.isNullOrBlank()) {
-                    detectedPackage = node.idPackage
-                }
-
+            traverse(root, windowIndex = i, inheritedDomain = null, inheritedScheme = null) { node, domain, scheme ->
                 val autofillId = node.autofillId ?: return@traverse
-                if (passwordId == null && isPasswordNode(node)) {
-                    passwordId = autofillId
-                } else if (usernameId == null && isUsernameNode(node)) {
-                    usernameId = autofillId
+                val candidate = CandidateNode(
+                    id = autofillId,
+                    windowIndex = i,
+                    webDomain = domain,
+                    webScheme = scheme,
+                    isFocused = node.isFocused
+                )
+                if (isPasswordNode(node)) {
+                    passwordCandidates.add(candidate)
+                } else if (isUsernameNode(node)) {
+                    usernameCandidates.add(candidate)
                 }
             }
         }
 
+        val chosenPassword = passwordCandidates.firstOrNull { it.isFocused }
+            ?: passwordCandidates.firstOrNull()
+        val chosenUsername = if (chosenPassword != null) {
+            usernameCandidates.firstOrNull { it.windowIndex == chosenPassword.windowIndex && it.isFocused }
+                ?: usernameCandidates.firstOrNull { it.windowIndex == chosenPassword.windowIndex }
+        } else {
+            usernameCandidates.firstOrNull { it.isFocused }
+                ?: usernameCandidates.firstOrNull()
+        }
+
+        // Password node's ancestor domain is authoritative; never borrow a sibling node's domain.
+        val targetDomain: String?
+        val targetScheme: String?
+        val finalUsernameId: AutofillId?
+        if (chosenPassword != null) {
+            targetDomain = chosenPassword.webDomain
+            targetScheme = chosenPassword.webScheme
+            val pwdParsed = DomainMatcher.parseDomain(chosenPassword.webDomain, chosenPassword.webScheme)
+            val userParsed = DomainMatcher.parseDomain(chosenUsername?.webDomain, chosenUsername?.webScheme)
+            finalUsernameId = if (
+                chosenUsername != null &&
+                chosenUsername.webDomain != null &&
+                !DomainMatcher.sameTarget(pwdParsed, userParsed)
+            ) {
+                null
+            } else {
+                chosenUsername?.id
+            }
+        } else {
+            targetDomain = chosenUsername?.webDomain
+            targetScheme = chosenUsername?.webScheme
+            finalUsernameId = chosenUsername?.id
+        }
+
         return ParsedAutofillRequest(
-            packageName = detectedPackage,
-            webDomain = detectedDomain,
-            usernameId = usernameId,
-            passwordId = passwordId
+            packageName = activityPackage,
+            webDomain = targetDomain,
+            webScheme = targetScheme,
+            usernameId = finalUsernameId,
+            passwordId = chosenPassword?.id
         )
     }
 
-    private fun traverse(node: AssistStructure.ViewNode, visitor: (AssistStructure.ViewNode) -> Unit) {
-        visitor(node)
+    private fun traverse(
+        node: AssistStructure.ViewNode,
+        windowIndex: Int,
+        inheritedDomain: String?,
+        inheritedScheme: String?,
+        visitor: (AssistStructure.ViewNode, String?, String?) -> Unit
+    ) {
+        val nodeDomain = node.webDomain?.trim()?.takeIf { it.isNotBlank() }
+        val nodeScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            node.webScheme?.trim()?.lowercase()?.takeIf { it == "http" || it == "https" }
+        } else {
+            null
+        }
+        val effectiveDomain = nodeDomain ?: inheritedDomain
+        // Do not carry an outer ancestor's scheme across a new nested webDomain.
+        val effectiveScheme = if (nodeDomain != null) nodeScheme else (nodeScheme ?: inheritedScheme)
+
+        visitor(node, effectiveDomain, effectiveScheme)
         for (i in 0 until node.childCount) {
-            node.getChildAt(i)?.let { traverse(it, visitor) }
+            node.getChildAt(i)?.let { child ->
+                traverse(child, windowIndex, effectiveDomain, effectiveScheme, visitor)
+            }
         }
     }
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.vaultkey.s3.ui.theme.JetBrainsMonoFontFamily
 import com.vaultkey.s3.data.VaultSessionSnapshot
 import com.vaultkey.s3.protocol.LockState
+import com.vaultkey.s3.ui.components.BootTouchPromptBanner
 import com.vaultkey.s3.ui.components.HardwareLedIndicator
 import com.vaultkey.s3.ui.components.ledMode
 
@@ -148,7 +149,7 @@ fun UnlockScreen(
                     )
                     Text(
                         text = if (isFirstSetup) {
-                            "Choose a master password (8+ characters) to protect your hardware vault."
+                            "Choose a master password (8+ characters) and tap the physical BOOT button when prompted."
                         } else {
                             "Enter your master password to unlock keys in dongle SRAM."
                         },
@@ -157,6 +158,11 @@ fun UnlockScreen(
                         textAlign = TextAlign.Center
                     )
                 }
+
+                BootTouchPromptBanner(
+                    visible = isFirstSetup && session.waitingForBootTouch,
+                    message = "Tap BOOT within 10s to initialize your vault."
+                )
 
                 if (lockoutActive) {
                     Surface(

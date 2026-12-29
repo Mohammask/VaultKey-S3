@@ -24,6 +24,23 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
+    <!-- Package visibility for signing-certificate verification of allowlisted browsers -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.mozilla.firefox_beta" />
+        <package android:name="org.mozilla.fenix" />
+        <package android:name="org.mozilla.fennec_fdroid" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.vivaldi.browser" />
+        <package android:name="com.duckduckgo.mobile.android" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="org.cromite.cromite" />
+    </queries>
+
     <application
         android:name=".VaultKeyApplication"
         android:allowBackup="false"

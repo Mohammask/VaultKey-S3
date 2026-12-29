@@ -58,6 +58,10 @@ class VaultKeyAutofillService : AutofillService() {
         val snapshot = sessionManager.session.value
         val responseBuilder = FillResponse.Builder()
 
+        val isTrustedBrowser = TrustedBrowserVerifier.isTrustedBrowser(this, parsed.packageName)
+        val verifiedWebDomain = if (isTrustedBrowser) parsed.effectiveWebTarget else null
+        val matchPackage = if (isTrustedBrowser) null else parsed.packageName
+
         val inlineSpecs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             request.inlineSuggestionsRequest?.inlinePresentationSpecs.orEmpty()
         } else {
@@ -65,18 +69,22 @@ class VaultKeyAutofillService : AutofillService() {
         }
 
         if (snapshot.isUnlocked) {
-            val matches = sessionManager.findAutofillMatches(parsed.webDomain, parsed.packageName)
-            val candidates = matches.ifEmpty { snapshot.entries.take(3) }
-
-            if (candidates.isEmpty()) {
+            val matches = sessionManager.findAutofillMatches(
+                webDomain = verifiedWebDomain,
+                packageName = matchPackage,
+                isTrustedBrowser = isTrustedBrowser
+            )
+            if (matches.isEmpty()) {
                 callback.onSuccess(null)
                 return
             }
 
-            candidates.forEachIndexed { index, entry ->
+            matches.forEachIndexed { index, entry ->
                 val dataset = buildOnDemandDataset(
                     entry = entry,
                     parsed = parsed,
+                    verifiedWebDomain = verifiedWebDomain,
+                    isTrustedBrowser = isTrustedBrowser,
                     requestCode = 1000 + entry.id,
                     inlineSpec = inlineSpecs.getOrNull(index)
                 )
@@ -88,6 +96,8 @@ class VaultKeyAutofillService : AutofillService() {
             // Dongle is disconnected or locked: offer a single unlock-and-fill dataset
             val unlockDataset = buildUnlockDataset(
                 parsed = parsed,
+                verifiedWebDomain = verifiedWebDomain,
+                isTrustedBrowser = isTrustedBrowser,
                 inlineSpec = inlineSpecs.firstOrNull()
             )
             if (unlockDataset != null) {
@@ -107,6 +117,8 @@ class VaultKeyAutofillService : AutofillService() {
     private fun buildOnDemandDataset(
         entry: VaultEntrySummary,
         parsed: ParsedAutofillRequest,
+        verifiedWebDomain: String?,
+        isTrustedBrowser: Boolean,
         requestCode: Int,
         inlineSpec: android.widget.inline.InlinePresentationSpec?
     ): Dataset? {
@@ -117,8 +129,9 @@ class VaultKeyAutofillService : AutofillService() {
 
         val authIntent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_ENTRY_ID, entry.id)
-            putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
+            putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, verifiedWebDomain)
             putExtra(AutofillAuthActivity.EXTRA_PACKAGE_NAME, parsed.packageName)
+            putExtra(AutofillAuthActivity.EXTRA_IS_TRUSTED_BROWSER, isTrustedBrowser)
             putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
             putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
         }
@@ -164,6 +177,8 @@ class VaultKeyAutofillService : AutofillService() {
     @Suppress("DEPRECATION")
     private fun buildUnlockDataset(
         parsed: ParsedAutofillRequest,
+        verifiedWebDomain: String?,
+        isTrustedBrowser: Boolean,
         inlineSpec: android.widget.inline.InlinePresentationSpec?
     ): Dataset? {
         val title = getString(R.string.autofill_unlock_title)
@@ -175,8 +190,9 @@ class VaultKeyAutofillService : AutofillService() {
 
         val authIntent = Intent(this, AutofillAuthActivity::class.java).apply {
             putExtra(AutofillAuthActivity.EXTRA_ENTRY_ID, -1)
-            putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, parsed.webDomain)
+            putExtra(AutofillAuthActivity.EXTRA_WEB_DOMAIN, verifiedWebDomain)
             putExtra(AutofillAuthActivity.EXTRA_PACKAGE_NAME, parsed.packageName)
+            putExtra(AutofillAuthActivity.EXTRA_IS_TRUSTED_BROWSER, isTrustedBrowser)
             putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
             putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, parsed.passwordId)
         }

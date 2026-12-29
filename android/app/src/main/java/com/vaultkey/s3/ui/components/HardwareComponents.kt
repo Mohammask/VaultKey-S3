@@ -305,6 +305,7 @@ fun ClipboardClearBanner(
 @Composable
 fun BootTouchPromptBanner(
     visible: Boolean,
+    message: String = "Tap BOOT within 10s to confirm Auto-Type.",
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(visible = visible, modifier = modifier) {
@@ -337,7 +338,7 @@ fun BootTouchPromptBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Tap BOOT within 10s to confirm Auto-Type.",
+                        text = message,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                     )

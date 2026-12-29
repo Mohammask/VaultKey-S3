@@ -101,6 +101,7 @@ fun VaultKeyApp(
                 Lifecycle.Event.ON_START -> viewModel.setUiActive(true)
                 Lifecycle.Event.ON_STOP -> viewModel.setUiActive(false)
                 Lifecycle.Event.ON_RESUME -> {
+                    viewModel.clipboardHelper.onAppForeground()
                     viewModel.refreshAutofillStatus()
                     viewModel.refreshUsbDevice()
                 }
