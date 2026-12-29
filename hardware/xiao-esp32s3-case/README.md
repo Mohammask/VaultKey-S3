@@ -2,6 +2,8 @@
 
 A small two-part, 3D-printed case with a snap-on lid. A US dime in the lid is the touch pad.
 
+![The closed case with a dime in the lid, and the yellow and red LEDs shining through](images/case-leds.jpg)
+
 This version is for a board with its **header pins left on**, pointing down. That makes the case taller than a bare board would need.
 
 | File | Part |
@@ -27,7 +29,7 @@ All in mm.
 | Pin length below the header plastic | 6.0 | Design value |
 | PCB underside to pin tips | 8.5 | Sum of the two above |
 
-Seeed does not list the design values in its specification. They are what the model uses, not caliper measurements. Header pins vary, so check yours before printing.
+Seeed does not list the design values in its specification. They are what the model uses, not caliper measurements, but our board fit the printed case perfectly. Header pins vary, so check yours before printing.
 
 **Case**
 
@@ -44,6 +46,7 @@ Seeed does not list the design values in its specification. They are what the mo
 
 - Print both parts as they are oriented in the files, without supports. The lid's outside face goes on the bed.
 - **Use translucent filament.** Ours was printed that way so the LEDs shine through the case. The lid is also only 0.6 mm thick in a strip next to the USB-C port.
+- **The coin fit is tight.** On our printer the dime only just went in. If yours does not fit, increase `COIN_CLR` in the script.
 - The small notch at the back, opposite the USB-C port, gives *some* view of the LEDs, but may not be enough with opaque filament.
 
 ## Assembly
