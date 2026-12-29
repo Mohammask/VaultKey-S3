@@ -1242,7 +1242,11 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
 
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | (uv_verified ? CTAP2_FLAG_UV : 0u));
     uint32_t new_sc = 0;
-    vk_fido_store_bump_sign_count(matches[0].id, matches[0].is_discoverable, &new_sc);
+    /* Never sign with a counter that was not persisted */
+    if (vk_fido_store_bump_sign_count(matches[0].id, matches[0].is_discoverable, &new_sc) != ESP_OK) {
+        vk_crypto_zeroize(matches, sizeof(matches));
+        return status_traced(rsp, "GETASS", CTAP2_ERR_PROCESSING, "counter");
+    }
     size_t out_len = build_assertion_response(&matches[0], cdh, flags, new_sc, match_count, include_user, rsp, rsp_cap);
     vk_ctap2_trace_record("GETASS", rsp[0],
                           (rsp[0] != CTAP2_OK) ? "sig_err"
@@ -1275,7 +1279,10 @@ static size_t handle_get_next_assertion(uint8_t *rsp, size_t rsp_cap)
     vk_passkey_record_t *rec = &s_next_asserts[s_next_idx++];
     uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | s_next_uv);
     uint32_t new_sc = 0;
-    vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc);
+    if (vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc) != ESP_OK) {
+        clear_next_assertions();
+        return status_only(rsp, CTAP2_ERR_PROCESSING);
+    }
     size_t out_len = build_assertion_response(rec, s_next_cdh, flags, new_sc, 1,
                                               s_next_include_user || rec->is_discoverable, rsp, rsp_cap);
     s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;

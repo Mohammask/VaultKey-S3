@@ -38,6 +38,8 @@ static const char *TAG = "vk_storage";
 #define VK_ENT_MAGIC            "VKVE"
 #define VK_BAK_MAGIC            "VKBK"
 #define VK_FORMAT_VERSION       1u
+#define VK_KDF_ITERS_MIN        (VK_KDF_ITERATIONS / 10u)
+#define VK_KDF_ITERS_MAX        (VK_KDF_ITERATIONS * 2u)
 
 typedef struct __attribute__((packed)) {
     uint8_t magic[4];
@@ -302,7 +304,8 @@ static esp_err_t vk_load_header(vk_vault_header_t *out_hdr)
     if (n != sizeof(*out_hdr)) {
         return ESP_ERR_INVALID_SIZE;
     }
-    if (memcmp(out_hdr->magic, VK_HDR_MAGIC, 4) != 0 || out_hdr->version != VK_FORMAT_VERSION) {
+    if (memcmp(out_hdr->magic, VK_HDR_MAGIC, 4) != 0 || out_hdr->version != VK_FORMAT_VERSION ||
+        out_hdr->kdf_iterations < VK_KDF_ITERS_MIN || out_hdr->kdf_iterations > VK_KDF_ITERS_MAX) {
         return ESP_ERR_INVALID_RESPONSE;
     }
     return ESP_OK;
@@ -793,11 +796,14 @@ vk_status_t vk_storage_unlock(vk_transport_id_t transport, const char *password,
 vk_status_t vk_storage_lock_for(vk_transport_id_t transport)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    if (s_lock_state == VK_LOCK_STATE_UNLOCKED && !vk_session_has_access_locked(transport)) {
-        xSemaphoreGive(s_mutex);
-        return VK_STATUS_ERR_LOCKED;
+    if (s_lock_state == VK_LOCK_STATE_UNLOCKED) {
+        if (!vk_session_has_access_locked(transport)) {
+            xSemaphoreGive(s_mutex);
+            return VK_STATUS_ERR_LOCKED;
+        }
+        vk_lock_all_locked();
     }
-    vk_lock_all_locked();
+    /* No-op when already LOCKED/UNINIT so a PIN-unlocked USB FIDO_KEY stays intact */
     xSemaphoreGive(s_mutex);
     return VK_STATUS_OK;
 }
@@ -1539,6 +1545,17 @@ static bool vk_parse_backup(const uint8_t *buf, uint32_t total_size, vk_backup_t
         return false;
     }
 
+    vk_vault_header_t hdr;
+    memcpy(&hdr, hdr_ptr, sizeof(hdr));
+    if (hdr.version != VK_FORMAT_VERSION ||
+        hdr.kdf_iterations < VK_KDF_ITERS_MIN || hdr.kdf_iterations > VK_KDF_ITERS_MAX) {
+        return false;
+    }
+    if (ver == 2u && (fmeta_ptr || fpk_ptr) &&
+        !vk_fido_store_backup_valid(fmeta_ptr, fmeta_len, fpk_ptr, fpk_len)) {
+        return false;
+    }
+
     out->ver = ver;
     out->hdr = hdr_ptr;
     out->hdr_len = hdr_len;
@@ -1690,6 +1707,11 @@ vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
         return VK_STATUS_ERR_BAD_FORMAT;
     }
 
+    vk_vault_header_t old_hdr;
+    bool hdr_changed = (vk_load_header(&old_hdr) != ESP_OK ||
+                        memcmp(&old_hdr, bak.hdr, sizeof(old_hdr)) != 0);
+    vk_crypto_zeroize(&old_hdr, sizeof(old_hdr));
+
     if (vk_write_file_atomic(VK_HDR_TMP_PATH, VK_HDR_PATH, bak.hdr, bak.hdr_len) != ESP_OK ||
         vk_write_file_atomic(VK_ENT_TMP_PATH, VK_ENT_PATH, bak.ent, bak.ent_len) != ESP_OK) {
         vk_free_import_buf();
@@ -1706,9 +1728,11 @@ vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
     }
 
     vk_free_import_buf();
-    s_fail_count = 0;
-    s_blocked_until_us = 0;
-    vk_nvs_save_fail_count(0);
+    if (hdr_changed) {
+        s_fail_count = 0;
+        s_blocked_until_us = 0;
+        vk_nvs_save_fail_count(0);
+    }
     vk_lock_all_locked();
     s_lock_state = VK_LOCK_STATE_LOCKED;
 
