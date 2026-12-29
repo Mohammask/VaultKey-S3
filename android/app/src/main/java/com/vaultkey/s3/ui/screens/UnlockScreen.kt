@@ -151,7 +151,7 @@ fun UnlockScreen(
                         text = if (isFirstSetup) {
                             "Choose a master password (8+ characters) and tap the physical BOOT button when prompted."
                         } else {
-                            "Enter your master password to unlock keys in dongle SRAM."
+                            "Enter your master password to unlock your vault."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
