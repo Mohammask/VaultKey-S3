@@ -251,6 +251,12 @@ static void vk_handle_hello(vk_transport_id_t transport, const uint8_t *inner, s
     ESP_LOGI(TAG, "X25519 session established on transport %d", (int)transport);
 }
 
+/* Cutting off a password that is too long would save one that does not work */
+static bool vk_fits(const cJSON *item, size_t cap)
+{
+    return !cJSON_IsString(item) || strlen(item->valuestring) < cap;
+}
+
 static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
                                 const uint8_t *inner, size_t inner_len)
 {
@@ -525,6 +531,11 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         cJSON *jdig = cJSON_GetObjectItem(req, "totp_digits");
         cJSON *jper = cJSON_GetObjectItem(req, "totp_period");
 
+        if (!vk_fits(jpass, sizeof(up.pass)) || !vk_fits(jtotp, sizeof(up.totp_secret)) ||
+            !vk_fits(juser, sizeof(up.user))) {
+            vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_BAD_FORMAT, NULL);
+            break;
+        }
         up.id = cJSON_IsNumber(jid) ? (uint32_t)jid->valuedouble : 0;
         if (cJSON_IsString(jtitle))  snprintf(up.title, sizeof(up.title), "%s", jtitle->valuestring);
         if (cJSON_IsString(juser))   snprintf(up.user, sizeof(up.user), "%s", juser->valuestring);

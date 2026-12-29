@@ -1227,10 +1227,10 @@ esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint3
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (id == 0u) {
         s_nondisc_sc++;
-        nvs_save_u32(VK_NVS_KEY_NONDISC_SC, s_nondisc_sc);
-        if (out_new_count) *out_new_count = s_nondisc_sc;
+        esp_err_t nerr = nvs_save_u32(VK_NVS_KEY_NONDISC_SC, s_nondisc_sc);
+        if (nerr == ESP_OK && out_new_count) *out_new_count = s_nondisc_sc;
         xSemaphoreGive(s_mutex);
-        return ESP_OK;
+        return nerr;
     }
     if (!s_fido_key_unlocked) {
         xSemaphoreGive(s_mutex);
