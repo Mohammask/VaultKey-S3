@@ -6,6 +6,7 @@ import com.vaultkey.s3.BuildConfig
 import com.vaultkey.s3.autofill.DomainMatcher
 import com.vaultkey.s3.protocol.AutoTypeMode
 import com.vaultkey.s3.protocol.DongleClient
+import com.vaultkey.s3.protocol.DongleFeature
 import com.vaultkey.s3.protocol.DongleProtocolException
 import com.vaultkey.s3.protocol.FidoStatusResponse
 import com.vaultkey.s3.protocol.LockState
@@ -37,6 +38,8 @@ data class VaultSessionSnapshot(
     val connectionState: ConnectionState = ConnectionState.Disconnected,
     val lockState: LockState = LockState.LOCKED,
     val firmwareVersion: String? = null,
+    /** Bits of [DongleFeature] */
+    val features: Int = 0,
     val timeSynced: Boolean = false,
     val entries: List<VaultEntrySummary> = emptyList(),
     val isLoadingEntries: Boolean = false,
@@ -51,6 +54,8 @@ data class VaultSessionSnapshot(
 
     val isUnlocked: Boolean
         get() = isConnected && lockState == LockState.UNLOCKED
+
+    fun supports(feature: DongleFeature): Boolean = features and feature.bit != 0
 
     val transportType: TransportType?
         get() = (connectionState as? ConnectionState.Connected)?.transportType
@@ -92,7 +97,7 @@ class VaultSessionManager(
         connectWithTransport(DebugMockFactory.create(initialUninitialized = initialUninitialized))
     }
 
-    private suspend fun connectWithTransport(transport: DongleTransport) {
+    internal suspend fun connectWithTransport(transport: DongleTransport) {
         disconnect()
         lateinit var client: DongleClient
         client = DongleClient(
@@ -114,6 +119,7 @@ class VaultSessionManager(
                             connectionState = state,
                             lockState = LockState.LOCKED,
                             firmwareVersion = null,
+                            features = 0,
                             timeSynced = false,
                             entries = emptyList(),
                             isLoadingEntries = false,
@@ -135,6 +141,7 @@ class VaultSessionManager(
                 connectionState = client.connectionState.value,
                 lockState = handshake.lockState,
                 firmwareVersion = handshake.firmwareVersionString,
+                features = handshake.features,
                 timeSynced = client.lastTimeSyncedEpochSec != null,
                 entries = emptyList()
             )
