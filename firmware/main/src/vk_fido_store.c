@@ -42,7 +42,8 @@ typedef struct __attribute__((packed)) {
     uint32_t version;
     uint8_t has_vek_wrap;
     uint8_t has_pin_wrap;
-    uint8_t reserved[2];
+    uint8_t reserved;
+    uint8_t counters_stale; /* Set by a restore until the signature counters have been raised */
     /* VEK-wrapped FIDO_KEY slot */
     uint8_t vek_nonce[VK_GCM_NONCE_LEN];
     uint8_t vek_wrapped_key[VK_FIDO_KEY_LEN];
@@ -1284,6 +1285,57 @@ esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint3
     return err;
 }
 
+/*
+ * A backup brings back old signature counters, and websites refuse a counter that is not higher than
+ * the last one they saw. Any higher value will do, so use the current time: it stays ahead of
+ * counters that go up by one per sign-in, also when the same backup is restored again.
+ */
+void vk_fido_store_raise_restored_counters(int64_t unix_time)
+{
+    /* An obviously wrong clock could make every later restore fall short. Wait for a better one. */
+    if (unix_time < 1735689600LL /* 2025 */ || unix_time > 4102444800LL /* 2100 */) {
+        return;
+    }
+    const uint32_t now = (uint32_t)unix_time;
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (!s_meta_loaded || !s_meta.counters_stale || !s_fido_key_unlocked) {
+        xSemaphoreGive(s_mutex);
+        return;
+    }
+
+    vk_passkey_record_t *arr = NULL;
+    size_t cnt = 0;
+    uint32_t next_id = 1;
+    esp_err_t err = load_passkeys_locked(&arr, &cnt, &next_id);
+    if (err == ESP_OK) {
+        for (size_t i = 0; i < cnt; i++) {
+            if (arr[i].sign_count < now) {
+                arr[i].sign_count = now;
+            }
+        }
+        if (cnt > 0) {
+            err = save_passkeys_locked(arr, cnt, next_id);
+        }
+        free_records(arr, cnt);
+    }
+    if (err == ESP_OK && s_nondisc_sc < now) {
+        err = nvs_save_u32(VK_NVS_KEY_NONDISC_SC, now);
+        if (err == ESP_OK) {
+            s_nondisc_sc = now;
+        }
+    }
+    if (err == ESP_OK) {
+        s_meta.counters_stale = 0;
+        err = save_meta_locked();
+    }
+    if (err != ESP_OK) {
+        s_meta.counters_stale = 1; /* Try again at the next unlock */
+    }
+    ESP_LOGI(TAG, "Signature counters raised after a restore: %s", (err == ESP_OK) ? "done" : "failed");
+    xSemaphoreGive(s_mutex);
+}
+
 vk_status_t vk_fido_store_list_meta(vk_passkey_meta_t *out_list, size_t max_items, size_t *out_count)
 {
     *out_count = 0;
@@ -1445,6 +1497,7 @@ esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_le
 
     vk_fido_meta_file_t new_meta;
     memcpy(&new_meta, meta, sizeof(new_meta));
+    new_meta.counters_stale = 1;
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     /* Ensure on-flash metadata is loaded before checking whether the PIN slot changed */
@@ -1460,7 +1513,8 @@ esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_le
                         memcmp(new_meta.pin_wrapped_key, s_meta.pin_wrapped_key, VK_FIDO_KEY_LEN) != 0 ||
                         memcmp(new_meta.pin_tag, s_meta.pin_tag, VK_GCM_TAG_LEN) != 0);
 
-    if (write_file_atomic(VK_FIDO_META_TMP_PATH, VK_FIDO_META_PATH, meta, meta_len) != ESP_OK) {
+    if (write_file_atomic(VK_FIDO_META_TMP_PATH, VK_FIDO_META_PATH,
+                          (const uint8_t *)&new_meta, sizeof(new_meta)) != ESP_OK) {
         xSemaphoreGive(s_mutex);
         return ESP_FAIL;
     }

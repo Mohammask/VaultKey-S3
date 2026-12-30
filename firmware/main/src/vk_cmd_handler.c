@@ -421,6 +421,7 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         }
         if (st == VK_STATUS_OK && cJSON_IsNumber(jtime) && jtime->valuedouble > 0) {
             vk_totp_set_unix_time((int64_t)jtime->valuedouble);
+            vk_fido_store_raise_restored_counters((int64_t)jtime->valuedouble);
         }
         vk_refresh_led();
         if (st == VK_STATUS_OK) {
@@ -448,6 +449,9 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
             break;
         }
         vk_totp_set_unix_time((int64_t)jtime->valuedouble);
+        if (vk_storage_is_unlocked_for(transport)) {
+            vk_fido_store_raise_restored_counters((int64_t)jtime->valuedouble);
+        }
         vk_send_json_rsp(transport, true, opcode, VK_STATUS_OK, "{}");
         break;
     }
