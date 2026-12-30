@@ -88,7 +88,8 @@ enum class StatusCode(val code: Byte, val defaultMessage: String) {
     ERR_NOT_FOUND(0x05, "Requested entry was not found on dongle."),
     ERR_TOUCH_TIMEOUT(0x06, "Physical BOOT button was not pressed within 10 seconds."),
     ERR_INVALID_FORMAT(0x07, "Invalid command or backup format."),
-    ERR_STORAGE_FULL(0x08, "Dongle LittleFS vault storage is full.");
+    ERR_STORAGE_FULL(0x08, "Dongle LittleFS vault storage is full."),
+    ERR_NO_SPACE(0x09, "Not enough free storage on the dongle.");
 
     companion object {
         fun fromByte(value: Byte): StatusCode =

@@ -580,6 +580,15 @@ bool vk_storage_is_unlocked_for(vk_transport_id_t transport)
     return ok;
 }
 
+size_t vk_storage_free_bytes(void)
+{
+    size_t total = 0, used = 0;
+    if (esp_littlefs_info(VK_LFS_PART_LABEL, &total, &used) != ESP_OK) {
+        return SIZE_MAX;
+    }
+    return total > used ? total - used : 0;
+}
+
 bool vk_storage_copy_vek_if_unlocked(uint8_t out_vek[VK_VEK_LEN])
 {
     if (!out_vek) return false;

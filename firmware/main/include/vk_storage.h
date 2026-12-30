@@ -61,6 +61,9 @@ vk_lock_state_t vk_storage_get_lock_state(void);
 vk_lock_state_t vk_storage_get_lock_state_for(vk_transport_id_t transport);
 bool vk_storage_is_unlocked_for(vk_transport_id_t transport);
 bool vk_storage_copy_vek_if_unlocked(uint8_t out_vek[VK_VEK_LEN]);
+
+/* Free space for vault files. SIZE_MAX when it cannot be read: the write itself then decides. Takes no vault lock. */
+size_t vk_storage_free_bytes(void);
 uint32_t vk_storage_get_entry_count(void);
 uint32_t vk_storage_get_entry_count_for(vk_transport_id_t transport);
 void vk_storage_touch_activity(void);
