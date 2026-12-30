@@ -32,6 +32,16 @@ idf.py -B build/xiao -p <PORT> flash
 ```
 To enter the bootloader, hold the small `BOOT` button while plugging in USB. The partition table is unchanged, so the upper 4 MB of Flash stays unused.
 
+### ESP32-S3 DevKitC / YD-ESP32-S3 N16R8
+`sdkconfig.devkitc_n16r8` holds the overrides for this board (16 MB Flash, 8 MB Octal PSRAM, WS2812 RGB LED on `GPIO 48`). Build it in its own directory so it does not reuse another board's `sdkconfig`:
+```bash
+idf.py -B build/n16r8 -D SDKCONFIG=build/n16r8/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.devkitc_n16r8" build
+idf.py -B build/n16r8 -p <PORT> flash
+```
+- On dual-USB-C boards, use the USB / OTG port (not the UART / CH343 port) for FIDO2 and HID keyboard operation.
+- The onboard WS2812 LED defaults to `GPIO 48`. Some DevKitC v1.1 boards use `GPIO 38`, and some boards ship with an open RGB solder jumper that needs to be bridged.
+- Uses the standard 4 MB partition table; the remaining flash is unused.
+
 ## Security & USB Composite Summary
 - **Session Tunnel:** Constant-time RFC 7748 `X25519` + `HKDF-SHA256` (`"VaultKey-Session-v1"`) + `AES-256-GCM` with monotonic directional nonces (`direction_prefix (4B LE) || msg_counter (8B LE)`).
 - **Vault at Rest:** Hardware-midstate `PBKDF2-HMAC-SHA256` (100,000 iterations) wraps a random 256-bit `VEK` in internal SRAM (zeroized on lock, timeout, disconnect, or 3 s `BOOT` hold). Up to 256 encrypted logins and 64 discoverable Passkeys.

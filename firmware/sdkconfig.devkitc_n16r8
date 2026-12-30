@@ -1,0 +1,6 @@
+# ESP32-S3 DevKitC / YD-ESP32-S3 N16R8 (16MB Flash, 8MB Octal PSRAM)
+# Keeps the 4MB partition table (upper 12MB unused) so flash offsets stay uniform.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_VAULTKEY_LED_TYPE_WS2812=y
+CONFIG_VAULTKEY_LED_GPIO=48

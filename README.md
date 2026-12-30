@@ -54,7 +54,7 @@
 ## Hardware Requirements
 
 - **Any ESP32-S3 board with native USB-OTG and 4 MB+ Flash** (tested reference board: **ESP32-S3 SuperMini / `ESP32-S3FH4R2`** with 4 MB Flash, 2 MB Quad PSRAM, `BOOT` button on `GPIO 0`, onboard LED on `GPIO 48` WS2812 RGB by default; single-color GPIO LED configurable via `menuconfig`).
-- The pre-built web flasher binary targets **Quad PSRAM** (`4 MB+ Flash`). Boards with **Octal PSRAM** (e.g., `N16R8`) or different LED GPIOs should adjust `menuconfig` and build from source. A ready-made config for the **Seeed Studio XIAO ESP32-S3** is described in [firmware/README.md](firmware/README.md#seeed-studio-xiao-esp32-s3).
+- The pre-built web flasher binary targets **Quad PSRAM** (`4 MB+ Flash`). Boards with **Octal PSRAM** (e.g., `N16R8`) or different LED GPIOs should adjust `menuconfig` and build from source. A ready-made config for the **Seeed Studio XIAO ESP32-S3** is described in [firmware/README.md](firmware/README.md#seeed-studio-xiao-esp32-s3), and one for the **ESP32-S3 DevKitC / YD-ESP32-S3 N16R8** in [firmware/README.md](firmware/README.md#esp32-s3-devkitc--yd-esp32-s3-n16r8).
 - **USB-C data cable** (plus a USB-C OTG adapter/cable when connecting directly to Android).
 
 ## Quick Start
