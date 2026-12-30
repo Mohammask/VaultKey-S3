@@ -98,6 +98,7 @@ typedef enum {
     VK_STATUS_ERR_TOUCH_TMO   = 0x06,
     VK_STATUS_ERR_BAD_FORMAT  = 0x07,
     VK_STATUS_ERR_STORAGE     = 0x08,
+    VK_STATUS_ERR_NO_SPACE    = 0x09,
 } vk_status_t;
 
 /* Backup chunk size advertised in CMD_EXPORT_BEGIN */

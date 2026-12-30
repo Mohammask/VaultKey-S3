@@ -135,7 +135,8 @@ Inside the decrypted payload (or plaintext for `HELLO`/`PING`), every message ha
 - `0x05` `ERR_NOT_FOUND`
 - `0x06` `ERR_TOUCH_TIMEOUT` (User did not press `BOOT` button within 10 s)
 - `0x07` `ERR_INVALID_FORMAT`
-- `0x08` `ERR_STORAGE_FULL`
+- `0x08` `ERR_STORAGE_FULL` (Storage or internal failure)
+- `0x09` `ERR_NO_SPACE` (Too little free storage for the operation. Refused up front; nothing was changed)
 
 ---
 
