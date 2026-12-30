@@ -97,6 +97,9 @@ enum class StatusCode(val code: Byte, val defaultMessage: String) {
     }
 }
 
+/** Optional parts of the firmware: bits of `features` in RSP_HELLO. [bit] is the mask, for example `1 shl 0`. */
+enum class DongleFeature(val bit: Int)
+
 enum class LockState(val wireValue: Int) {
     LOCKED(0),
     UNLOCKED(1),

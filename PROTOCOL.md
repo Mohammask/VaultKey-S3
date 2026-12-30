@@ -70,7 +70,8 @@ Before sending the master password or any sensitive command, the client and dong
    - `salt = client_nonce || device_nonce` (32 bytes)
    - `info = "VaultKey-Session-v1"`
    - `K_c2d` (32 bytes, Client → Device) and `K_d2c` (32 bytes, Device → Client).
-4. ESP32 replies with `RSP_HELLO` containing `D_pub` (32 bytes), `device_nonce` (16 bytes), `fw_version` (3 bytes), and `lock_state` (1 byte: `0=Locked`, `1=Unlocked`, `2=Uninitialized`).
+4. ESP32 replies with `RSP_HELLO` containing `D_pub` (32 bytes), `device_nonce` (16 bytes), `fw_version` (3 bytes), `lock_state` (1 byte: `0=Locked`, `1=Unlocked`, `2=Uninitialized`), and `features` (4 bytes LE).
+   - **Features:** One bit for each optional part the firmware was built with; none is assigned yet. Ignore unknown bits; an assigned bit is never reused. Older firmware ends after `lock_state`, which means no features, and later versions may append more bytes. Like `fw_version`, this field is neither encrypted nor authenticated: it can be changed in transit without breaking the session. Use it only to decide what to offer, never for a security decision; the firmware checks every command itself.
    - **Session-Bound Lock Visibility:** If another transport has unlocked the vault, `RSP_HELLO` and `CMD_PING` report `lock_state=0` (`Locked`) and `entry_count=0` until the current transport session authenticates with `CMD_UNLOCK`.
 5. **All subsequent frames** MUST set `Flags = 0x01` and encrypt the inner command payload with `AES-256-GCM`:
    - **Nonce (12 bytes):** `direction_prefix (4B: 0x00000001 for C->D, 0x00000002 for D->C) || msg_counter (8B LE)` (strictly incremented per message; resets on disconnect).
@@ -104,7 +105,7 @@ Inside the decrypted payload (or plaintext for `HELLO`/`PING`), every message ha
 
 | Opcode | Name | Direction | Encrypted? | Description & Body |
 | :--- | :--- | :--- | :--- | :--- |
-| `0x01` | `CMD_HELLO` | Both | No | `X25519` handshake (`C_pub`, `client_nonce` → `D_pub`, `device_nonce`, `fw_ver`, `lock_state`). |
+| `0x01` | `CMD_HELLO` | Both | No | `X25519` handshake (`C_pub`, `client_nonce` → `D_pub`, `device_nonce`, `fw_ver`, `lock_state`, `features`). |
 | `0x02` | `CMD_PING` | Both | Optional | Keep-alive & battery/state check. Returns `lock_state`, `time_synced` (bool), `entry_count`. |
 | `0x10` | `CMD_INIT_VAULT` | C → D | Yes | First-time setup (`UNINIT` only): `{"password": "..."}` (non-empty). Requires physical `BOOT` tap (10 s cap, `ERR_TOUCH_TIMEOUT`) before generating `vault_salt` & `VEK`. |
 | `0x11` | `CMD_UNLOCK` | C → D | Yes | `{"password": "...", "unix_time": 1735689600}`. Verifies KEK, loads VEK to RAM, syncs RTC. |

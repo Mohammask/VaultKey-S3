@@ -161,13 +161,19 @@ class DongleClient(
         val fwMinor = body[49].toInt() and 0xFF
         val fwPatch = body[50].toInt() and 0xFF
         val lockState = LockState.fromWire(body[51].toInt() and 0xFF)
+        val features = if (body.size >= expectedSize + Int.SIZE_BYTES) {
+            ByteBuffer.wrap(body, expectedSize, Int.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).int
+        } else {
+            0
+        }
 
         sessionCrypto.completeHandshake(dPub, dNonce)
         return HelloHandshakeInfo(
             firmwareMajor = fwMajor,
             firmwareMinor = fwMinor,
             firmwarePatch = fwPatch,
-            lockState = lockState
+            lockState = lockState,
+            features = features
         )
     }
 

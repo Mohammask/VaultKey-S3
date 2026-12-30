@@ -70,7 +70,9 @@ data class HelloHandshakeInfo(
     val firmwareMajor: Int,
     val firmwareMinor: Int,
     val firmwarePatch: Int,
-    val lockState: LockState
+    val lockState: LockState,
+    /** Bits of [DongleFeature]; 0 for firmware that is older than all of them. */
+    val features: Int
 ) {
     val firmwareVersionString: String
         get() = "v$firmwareMajor.$firmwareMinor.$firmwarePatch"

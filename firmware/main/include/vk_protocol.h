@@ -101,6 +101,8 @@ typedef enum {
     VK_STATUS_ERR_NO_SPACE    = 0x09,
 } vk_status_t;
 
+/* Features in RSP_HELLO: one bit for each optional part this firmware was built with. Never reuse a bit. */
+
 /* Backup chunk size advertised in CMD_EXPORT_BEGIN */
 #define VK_BACKUP_CHUNK_SIZE            1024
 

@@ -201,6 +201,12 @@ static void vk_send_cjson_rsp(vk_transport_id_t transport, bool encrypted,
     }
 }
 
+static uint32_t vk_built_features(void)
+{
+    uint32_t bits = 0;
+    return bits;
+}
+
 static void vk_handle_hello(vk_transport_id_t transport, const uint8_t *inner, size_t inner_len)
 {
     vk_session_t *s = &s_sessions[transport];
@@ -259,8 +265,8 @@ static void vk_handle_hello(vk_transport_id_t transport, const uint8_t *inner, s
     s->d2c_counter = 0;
     s->session_ready = true;
 
-    /* RSP_HELLO: [0x01, 0x00, D_pub(32), device_nonce(16), fw_ver(3), lock_state(1)] = 54B */
-    uint8_t rsp[2 + VK_X25519_KEY_LEN + VK_HELLO_NONCE_LEN + 4];
+    /* RSP_HELLO: [0x01, 0x00, D_pub(32), device_nonce(16), fw_ver(3), lock_state(1), features(4 LE)] = 58B */
+    uint8_t rsp[2 + VK_X25519_KEY_LEN + VK_HELLO_NONCE_LEN + 8];
     rsp[0] = VK_CMD_HELLO;
     rsp[1] = VK_STATUS_OK;
     memcpy(rsp + 2, d_pub, VK_X25519_KEY_LEN);
@@ -269,6 +275,7 @@ static void vk_handle_hello(vk_transport_id_t transport, const uint8_t *inner, s
     rsp[51] = VK_FW_VER_MINOR;
     rsp[52] = VK_FW_VER_PATCH;
     rsp[53] = (uint8_t)vk_storage_get_lock_state_for(transport);
+    vk_write_u32_le(&rsp[54], vk_built_features());
 
     vk_send_frame(transport, false, rsp, sizeof(rsp));
     vk_refresh_led();
