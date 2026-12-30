@@ -1379,7 +1379,7 @@ void vk_ctap2_self_test(void)
                    cose[1] == 0x01 && cose[2] == 0x02 &&
                    cose[3] == 0x03 && cose[4] == 0x26 &&
                    cose[5] == 0x20 && cose[6] == 0x01 &&
-                   cose[7] == 0x21 && cose[41] == 0x22;
+                   cose[7] == 0x21 && cose[42] == 0x22;
     /* Verify canonical PIN:05 16-byte pinToken CBOR encoding: {2: bstr(16)} -> A1 02 50 <16B> (19B) */
     uint8_t dummy_tok[16] = {0};
     uint8_t tok_cbor[32];
