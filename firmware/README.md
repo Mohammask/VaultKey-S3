@@ -24,6 +24,14 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
+### Seeed Studio XIAO ESP32-S3
+`sdkconfig.xiao_esp32s3` holds the overrides for this board (8 MB Flash, Octal PSRAM, active-low LED on `GPIO 21`). Build it in its own directory so it does not reuse another board's `sdkconfig`:
+```bash
+idf.py -B build/xiao -D SDKCONFIG=build/xiao/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.xiao_esp32s3" build
+idf.py -B build/xiao -p <PORT> flash
+```
+To enter the bootloader, hold the small `BOOT` button while plugging in USB. The partition table is unchanged, so the upper 4 MB of Flash stays unused.
+
 ## Security & USB Composite Summary
 - **Session Tunnel:** Constant-time RFC 7748 `X25519` + `HKDF-SHA256` (`"VaultKey-Session-v1"`) + `AES-256-GCM` with monotonic directional nonces (`direction_prefix (4B LE) || msg_counter (8B LE)`).
 - **Vault at Rest:** Hardware-midstate `PBKDF2-HMAC-SHA256` (100,000 iterations) wraps a random 256-bit `VEK` in internal SRAM (zeroized on lock, timeout, disconnect, or 3 s `BOOT` hold). Up to 256 encrypted logins and 64 discoverable Passkeys.
