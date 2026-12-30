@@ -302,8 +302,8 @@ esp_err_t vk_ctaphid_init(void)
     }
 
     ESP_ERROR_CHECK(vk_ctap2_init());
-    /* 10 KB stack for P-256 ECDSA/ECDH/CBOR/JSON/LittleFS operations */
-    BaseType_t ok = xTaskCreate(vk_fido_task, "vk_fido", 10240, NULL, 5, NULL);
+    /* 16 KB stack for P-256 ECDSA/ECDH/CBOR/JSON/LittleFS operations */
+    BaseType_t ok = xTaskCreate(vk_fido_task, "vk_fido", 16384, NULL, 5, NULL);
     if (ok != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
