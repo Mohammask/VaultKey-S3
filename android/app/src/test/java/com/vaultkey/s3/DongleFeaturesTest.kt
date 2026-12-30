@@ -1,5 +1,6 @@
 package com.vaultkey.s3
 
+import android.os.Build
 import com.vaultkey.s3.protocol.Opcode
 import com.vaultkey.s3.protocol.StatusCode
 import com.vaultkey.s3.transport.ConnectionState
@@ -14,8 +15,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class DongleFeaturesTest {
     private val transport = ScriptedDongleTransport()
     private val manager = (RuntimeEnvironment.getApplication() as VaultKeyApplication).sessionManager
