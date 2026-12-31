@@ -311,6 +311,29 @@ static esp_err_t vk_load_header(vk_vault_header_t *out_hdr)
     return ESP_OK;
 }
 
+static void cjson_zeroize_tree(cJSON *node)
+{
+    while (node != NULL) {
+        if (node->child != NULL) {
+            cjson_zeroize_tree(node->child);
+        }
+        if ((cJSON_IsString(node) || cJSON_IsRaw(node)) &&
+            node->valuestring != NULL &&
+            (node->type & (cJSON_StringIsConst | cJSON_IsReference)) == 0) {
+            vk_crypto_zeroize(node->valuestring, strlen(node->valuestring));
+        }
+        node = node->next;
+    }
+}
+
+static void cjson_zeroize_and_delete(cJSON *root)
+{
+    if (root != NULL) {
+        cjson_zeroize_tree(root);
+        cJSON_Delete(root);
+    }
+}
+
 static esp_err_t vk_load_entries_locked(vk_entry_full_t **out_arr, size_t *out_count, uint32_t *out_next_id)
 {
     uint8_t *raw = NULL;
@@ -368,15 +391,13 @@ static esp_err_t vk_load_entries_locked(vk_entry_full_t **out_arr, size_t *out_c
     free(plain);
 
     if (!root || !cJSON_IsArray(root)) {
-        if (root) {
-            cJSON_Delete(root);
-        }
+        cjson_zeroize_and_delete(root);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     int count = cJSON_GetArraySize(root);
     if (count < 0 || count > VK_MAX_ENTRIES) {
-        cJSON_Delete(root);
+        cjson_zeroize_and_delete(root);
         return ESP_ERR_INVALID_SIZE;
     }
 
@@ -384,7 +405,7 @@ static esp_err_t vk_load_entries_locked(vk_entry_full_t **out_arr, size_t *out_c
     if (count > 0) {
         arr = vk_alloc_staging((size_t)count * sizeof(vk_entry_full_t));
         if (!arr) {
-            cJSON_Delete(root);
+            cjson_zeroize_and_delete(root);
             return ESP_ERR_NO_MEM;
         }
         memset(arr, 0, (size_t)count * sizeof(vk_entry_full_t));
@@ -420,7 +441,7 @@ static esp_err_t vk_load_entries_locked(vk_entry_full_t **out_arr, size_t *out_c
         arr[i].totp_period = cJSON_IsNumber(jperiod) ? (uint16_t)jperiod->valueint : 30;
     }
 
-    cJSON_Delete(root);
+    cjson_zeroize_and_delete(root);
     *out_arr = arr;
     *out_count = (size_t)count;
     *out_next_id = pfx.next_id;
@@ -438,7 +459,7 @@ static esp_err_t vk_save_entries_locked(const vk_entry_full_t *arr, size_t count
     for (size_t i = 0; i < count; i++) {
         cJSON *item = cJSON_CreateObject();
         if (!item) {
-            cJSON_Delete(root);
+            cjson_zeroize_and_delete(root);
             return ESP_ERR_NO_MEM;
         }
         cJSON_AddNumberToObject(item, "id", (double)arr[i].id);
@@ -456,7 +477,7 @@ static esp_err_t vk_save_entries_locked(const vk_entry_full_t *arr, size_t count
     }
 
     char *json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    cjson_zeroize_and_delete(root);
     if (!json_str) {
         return ESP_ERR_NO_MEM;
     }

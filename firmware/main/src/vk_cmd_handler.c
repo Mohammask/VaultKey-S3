@@ -182,11 +182,26 @@ static void vk_send_json_rsp(vk_transport_id_t transport, bool encrypted,
     vk_crypto_zeroize(s_plain_tx, 2 + body_len);
 }
 
-static void vk_zeroize_cjson_string(cJSON *obj, const char *key)
+static void cjson_zeroize_tree(cJSON *node)
 {
-    cJSON *item = obj ? cJSON_GetObjectItem(obj, key) : NULL;
-    if (cJSON_IsString(item) && item->valuestring) {
-        vk_crypto_zeroize(item->valuestring, strlen(item->valuestring));
+    while (node != NULL) {
+        if (node->child != NULL) {
+            cjson_zeroize_tree(node->child);
+        }
+        if ((cJSON_IsString(node) || cJSON_IsRaw(node)) &&
+            node->valuestring != NULL &&
+            (node->type & (cJSON_StringIsConst | cJSON_IsReference)) == 0) {
+            vk_crypto_zeroize(node->valuestring, strlen(node->valuestring));
+        }
+        node = node->next;
+    }
+}
+
+static void cjson_zeroize_and_delete(cJSON *root)
+{
+    if (root != NULL) {
+        cjson_zeroize_tree(root);
+        cJSON_Delete(root);
     }
 }
 
@@ -589,7 +604,7 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         cJSON_AddNumberToObject(rsp, "totp_digits", entry.meta.totp_digits);
         cJSON_AddNumberToObject(rsp, "totp_period", entry.meta.totp_period);
         vk_send_cjson_rsp(transport, true, opcode, VK_STATUS_OK, rsp);
-        cJSON_Delete(rsp);
+        cjson_zeroize_and_delete(rsp);
         vk_crypto_zeroize(&entry, sizeof(entry));
         break;
     }
@@ -678,7 +693,7 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         cJSON_AddNumberToObject(rsp, "remaining_sec", (double)rem);
         vk_crypto_zeroize(code, sizeof(code));
         vk_send_cjson_rsp(transport, true, opcode, VK_STATUS_OK, rsp);
-        cJSON_Delete(rsp);
+        cjson_zeroize_and_delete(rsp);
         break;
     }
 
@@ -1094,15 +1109,7 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         break;
     }
 
-    vk_zeroize_cjson_string(req, "password");
-    vk_zeroize_cjson_string(req, "current_password");
-    vk_zeroize_cjson_string(req, "new_password");
-    vk_zeroize_cjson_string(req, "master_password");
-    vk_zeroize_cjson_string(req, "current_pin");
-    vk_zeroize_cjson_string(req, "new_pin");
-    vk_zeroize_cjson_string(req, "pass");
-    vk_zeroize_cjson_string(req, "totp_secret");
-    cJSON_Delete(req);
+    cjson_zeroize_and_delete(req);
 }
 
 static void vk_process_complete_frame(vk_transport_id_t transport, const uint8_t *frame, size_t frame_len)

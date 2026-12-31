@@ -401,6 +401,29 @@ static esp_err_t unwrap_fido_with_pin_locked(const uint8_t pin_hash16[16],
     return err;
 }
 
+static void cjson_zeroize_tree(cJSON *node)
+{
+    while (node != NULL) {
+        if (node->child != NULL) {
+            cjson_zeroize_tree(node->child);
+        }
+        if ((cJSON_IsString(node) || cJSON_IsRaw(node)) &&
+            node->valuestring != NULL &&
+            (node->type & (cJSON_StringIsConst | cJSON_IsReference)) == 0) {
+            vk_crypto_zeroize(node->valuestring, strlen(node->valuestring));
+        }
+        node = node->next;
+    }
+}
+
+static void cjson_zeroize_and_delete(cJSON *root)
+{
+    if (root != NULL) {
+        cjson_zeroize_tree(root);
+        cJSON_Delete(root);
+    }
+}
+
 static void free_records(vk_passkey_record_t *arr, size_t count)
 {
     if (arr) {
@@ -462,13 +485,13 @@ static esp_err_t load_passkeys_locked(vk_passkey_record_t **out_arr, size_t *out
     vk_crypto_zeroize(plain, pfx.cipher_len + 1);
     free(plain);
     if (!root || !cJSON_IsArray(root)) {
-        if (root) cJSON_Delete(root);
+        cjson_zeroize_and_delete(root);
         return ESP_ERR_INVALID_RESPONSE;
     }
 
     int count = cJSON_GetArraySize(root);
     if (count < 0 || count > VK_FIDO_MAX_PASSKEYS) {
-        cJSON_Delete(root);
+        cjson_zeroize_and_delete(root);
         return ESP_ERR_INVALID_SIZE;
     }
 
@@ -476,7 +499,7 @@ static esp_err_t load_passkeys_locked(vk_passkey_record_t **out_arr, size_t *out
     if (count > 0) {
         arr = vk_alloc_staging((size_t)count * sizeof(vk_passkey_record_t));
         if (!arr) {
-            cJSON_Delete(root);
+            cjson_zeroize_and_delete(root);
             return ESP_ERR_NO_MEM;
         }
         memset(arr, 0, (size_t)count * sizeof(vk_passkey_record_t));
@@ -520,7 +543,7 @@ static esp_err_t load_passkeys_locked(vk_passkey_record_t **out_arr, size_t *out
         valid++;
     }
 
-    cJSON_Delete(root);
+    cjson_zeroize_and_delete(root);
     *out_arr = arr;
     *out_count = valid;
     *out_next_id = pfx.next_id;
@@ -543,7 +566,8 @@ static esp_err_t save_passkeys_locked(const vk_passkey_record_t *arr, size_t cou
     for (size_t i = 0; i < count; i++) {
         cJSON *it = cJSON_CreateObject();
         if (!it) {
-            cJSON_Delete(root);
+            vk_crypto_zeroize(hex_buf, sizeof(hex_buf));
+            cjson_zeroize_and_delete(root);
             return ESP_ERR_NO_MEM;
         }
         cJSON_AddNumberToObject(it, "id", (double)arr[i].id);
@@ -567,7 +591,7 @@ static esp_err_t save_passkeys_locked(const vk_passkey_record_t *arr, size_t cou
     vk_crypto_zeroize(hex_buf, sizeof(hex_buf));
 
     char *json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    cjson_zeroize_and_delete(root);
     if (!json_str) {
         return ESP_ERR_NO_MEM;
     }
