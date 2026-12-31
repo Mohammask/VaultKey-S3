@@ -268,11 +268,18 @@ static void reset_idle_timer_locked(void)
     }
 }
 
+#define VK_FIDO_IDLE_RETRY_US   (200ULL * 1000ULL)
+
 static void fido_idle_cb(void *arg)
 {
     (void)arg;
+    if (!vk_fido_store_try_lock()) {
+        if (s_fido_idle_timer && !esp_timer_is_active(s_fido_idle_timer)) {
+            esp_timer_start_once(s_fido_idle_timer, VK_FIDO_IDLE_RETRY_US);
+        }
+        return;
+    }
     ESP_LOGI(TAG, "FIDO2 idle timeout; zeroizing FIDO_KEY");
-    vk_fido_store_lock();
 }
 
 static esp_err_t load_meta_locked(void)
@@ -665,10 +672,8 @@ esp_err_t vk_fido_store_init(void)
     return ESP_OK;
 }
 
-void vk_fido_store_lock(void)
+static void fido_lock_locked(void)
 {
-    if (!s_mutex) return;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
     vk_crypto_zeroize(s_fido_key, sizeof(s_fido_key));
     s_fido_key_unlocked = false;
     s_unlocked_by_pin = false;
@@ -676,7 +681,25 @@ void vk_fido_store_lock(void)
     if (s_fido_idle_timer) {
         esp_timer_stop(s_fido_idle_timer);
     }
+}
+
+void vk_fido_store_lock(void)
+{
+    if (!s_mutex) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    fido_lock_locked();
     xSemaphoreGive(s_mutex);
+}
+
+bool vk_fido_store_try_lock(void)
+{
+    if (!s_mutex) return true;
+    if (xSemaphoreTake(s_mutex, 0) != pdTRUE) {
+        return false;
+    }
+    fido_lock_locked();
+    xSemaphoreGive(s_mutex);
+    return true;
 }
 
 void vk_fido_store_on_vault_unlocked(const uint8_t vek[VK_VEK_LEN])

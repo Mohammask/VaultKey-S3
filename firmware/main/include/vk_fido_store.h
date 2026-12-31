@@ -60,6 +60,7 @@ extern const uint8_t VK_FIDO_AAGUID[VK_FIDO_AAGUID_LEN];
 
 esp_err_t vk_fido_store_init(void);
 void vk_fido_store_lock(void);
+bool vk_fido_store_try_lock(void);
 void vk_fido_store_on_vault_unlocked(const uint8_t vek[VK_VEK_LEN]);
 void vk_fido_store_on_vault_locked(void);
 bool vk_fido_store_is_key_unlocked(void);

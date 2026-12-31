@@ -165,6 +165,27 @@ static void vk_lock_all_locked(void)
     }
 }
 
+static bool vk_try_lock_all_locked(vk_lock_state_t *out_state)
+{
+    if (!vk_fido_store_try_lock()) {
+        return false;
+    }
+    vk_crypto_zeroize(s_vek, sizeof(s_vek));
+    memset(s_session_unlocked, 0, sizeof(s_session_unlocked));
+    vk_free_export_buf();
+    vk_free_import_buf();
+    if (s_autolock_timer) {
+        esp_timer_stop(s_autolock_timer);
+    }
+    if (s_lock_state == VK_LOCK_STATE_UNLOCKED) {
+        s_lock_state = VK_LOCK_STATE_LOCKED;
+    }
+    if (out_state) {
+        *out_state = s_lock_state;
+    }
+    return true;
+}
+
 static uint32_t vk_delay_sec_for_fails(uint32_t fails)
 {
     if (fails <= 3) {
@@ -285,12 +306,31 @@ static void vk_reset_autolock_timer_locked(void)
     }
 }
 
+#define VK_AUTOLOCK_RETRY_US    (200ULL * 1000ULL)
+
 static void vk_autolock_cb(void *arg)
 {
     (void)arg;
+    if (!s_mutex || xSemaphoreTake(s_mutex, 0) != pdTRUE) {
+        if (s_autolock_timer && !esp_timer_is_active(s_autolock_timer)) {
+            esp_timer_start_once(s_autolock_timer, VK_AUTOLOCK_RETRY_US);
+        }
+        return;
+    }
+
+    vk_lock_state_t state = s_lock_state;
+    bool locked = vk_try_lock_all_locked(&state);
+    xSemaphoreGive(s_mutex);
+
+    if (!locked) {
+        if (s_autolock_timer && !esp_timer_is_active(s_autolock_timer)) {
+            esp_timer_start_once(s_autolock_timer, VK_AUTOLOCK_RETRY_US);
+        }
+        return;
+    }
+
     ESP_LOGI(TAG, "Auto-lock timer expired; zeroizing VEK");
-    vk_storage_lock();
-    vk_cmd_notify_lock_changed();
+    vk_cmd_notify_lock_state(state);
 }
 
 static esp_err_t vk_load_header(vk_vault_header_t *out_hdr)

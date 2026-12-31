@@ -105,9 +105,7 @@ static void vk_session_reset(vk_transport_id_t transport)
 
 static void vk_refresh_led(void)
 {
-    /* Treat BLE link or active USB companion session as connected; PC-only HID power shows Red when locked */
-    bool any_conn = s_sessions[VK_TRANSPORT_BLE].connected || s_sessions[VK_TRANSPORT_USB].session_ready;
-    vk_ux_refresh_status_led(any_conn, (int)vk_storage_get_lock_state());
+    vk_cmd_notify_lock_state(vk_storage_get_lock_state());
 }
 
 static esp_err_t vk_send_frame(vk_transport_id_t transport, bool encrypted,
@@ -1341,6 +1339,13 @@ void vk_cmd_on_transport_state(vk_transport_id_t transport, bool connected)
         .data = NULL,
     };
     xQueueSend(s_rx_queue, &msg, pdMS_TO_TICKS(50));
+}
+
+void vk_cmd_notify_lock_state(vk_lock_state_t lock_state)
+{
+    /* Treat BLE link or active USB companion session as connected; PC-only HID power shows Red when locked */
+    bool any_conn = s_sessions[VK_TRANSPORT_BLE].connected || s_sessions[VK_TRANSPORT_USB].session_ready;
+    vk_ux_refresh_status_led(any_conn, (int)lock_state);
 }
 
 void vk_cmd_notify_lock_changed(void)
