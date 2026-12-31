@@ -1749,16 +1749,23 @@ vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
                         memcmp(&old_hdr, bak.hdr, sizeof(old_hdr)) != 0);
     vk_crypto_zeroize(&old_hdr, sizeof(old_hdr));
 
-    if (vk_write_file_atomic(VK_HDR_TMP_PATH, VK_HDR_PATH, bak.hdr, bak.hdr_len) != ESP_OK ||
-        vk_write_file_atomic(VK_ENT_TMP_PATH, VK_ENT_PATH, bak.ent, bak.ent_len) != ESP_OK) {
+    if (vk_write_file_atomic(VK_HDR_TMP_PATH, VK_HDR_PATH, bak.hdr, bak.hdr_len) != ESP_OK) {
         vk_free_import_buf();
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_STORAGE;
+    }
+
+    if (vk_write_file_atomic(VK_ENT_TMP_PATH, VK_ENT_PATH, bak.ent, bak.ent_len) != ESP_OK) {
+        vk_lock_all_locked();
+        s_lock_state = vk_file_exists(VK_HDR_PATH) ? VK_LOCK_STATE_LOCKED : VK_LOCK_STATE_UNINIT;
         xSemaphoreGive(s_mutex);
         return VK_STATUS_ERR_STORAGE;
     }
 
     if (bak.ver == 2u && (bak.fmeta || bak.fpk)) {
         if (vk_fido_store_restore_backup_blobs(bak.fmeta, bak.fmeta_len, bak.fpk, bak.fpk_len) != ESP_OK) {
-            vk_free_import_buf();
+            vk_lock_all_locked();
+            s_lock_state = vk_file_exists(VK_HDR_PATH) ? VK_LOCK_STATE_LOCKED : VK_LOCK_STATE_UNINIT;
             xSemaphoreGive(s_mutex);
             return VK_STATUS_ERR_BAD_FORMAT;
         }

@@ -817,11 +817,21 @@ esp_err_t vk_fido_store_set_pin_ex(const uint8_t pin_hash16[16], const uint8_t *
         return ESP_ERR_INVALID_STATE;
     }
 
+    bool prev_meta_loaded = s_meta_loaded;
+    vk_fido_meta_file_t prev_meta = s_meta;
+    bool created_standalone = false;
+    bool unwrapped_from_vek = false;
+
     if (!s_fido_key_unlocked) {
         if (s_meta_loaded && s_meta.has_vek_wrap) {
-            if (opt_vek && unwrap_fido_with_vek_locked(opt_vek, s_fido_key) == ESP_OK) {
+            uint8_t tmp[VK_FIDO_KEY_LEN];
+            if (opt_vek && unwrap_fido_with_vek_locked(opt_vek, tmp) == ESP_OK) {
+                memcpy(s_fido_key, tmp, VK_FIDO_KEY_LEN);
+                vk_crypto_zeroize(tmp, sizeof(tmp));
                 s_fido_key_unlocked = true;
+                unwrapped_from_vek = true;
             } else {
+                vk_crypto_zeroize(tmp, sizeof(tmp));
                 xSemaphoreGive(s_mutex);
                 return ESP_ERR_INVALID_STATE; /* Unlock vault once via phone to wrap existing FIDO_KEY */
             }
@@ -829,7 +839,9 @@ esp_err_t vk_fido_store_set_pin_ex(const uint8_t pin_hash16[16], const uint8_t *
             /* Standalone initialization before vault exists or unlocked */
             vk_crypto_random(s_fido_key, sizeof(s_fido_key));
             memset(&s_meta, 0, sizeof(s_meta));
+            s_meta_loaded = false;
             s_fido_key_unlocked = true;
+            created_standalone = true;
         }
     }
 
@@ -848,7 +860,15 @@ esp_err_t vk_fido_store_set_pin_ex(const uint8_t pin_hash16[16], const uint8_t *
             save_passkeys_locked(NULL, 0, 1);
         }
         reset_idle_timer_locked();
+    } else {
+        s_meta = prev_meta;
+        s_meta_loaded = prev_meta_loaded;
+        if (created_standalone || unwrapped_from_vek) {
+            vk_crypto_zeroize(s_fido_key, sizeof(s_fido_key));
+            s_fido_key_unlocked = false;
+        }
     }
+    vk_crypto_zeroize(&prev_meta, sizeof(prev_meta));
 
     xSemaphoreGive(s_mutex);
     return err;
@@ -1563,11 +1583,11 @@ esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_le
         xSemaphoreGive(s_mutex);
         return ESP_FAIL;
     }
+    esp_err_t pk_err = ESP_OK;
     if (!pk || pk_len == 0) {
         unlink(VK_FIDO_PASSKEYS_PATH); /* Drop stale passkeys from any previous FIDO_KEY */
     } else if (write_file_atomic(VK_FIDO_PASSKEYS_TMP_PATH, VK_FIDO_PASSKEYS_PATH, pk, pk_len) != ESP_OK) {
-        xSemaphoreGive(s_mutex);
-        return ESP_FAIL;
+        pk_err = ESP_FAIL;
     }
 
     if (load_meta_locked() != ESP_OK) {
@@ -1578,11 +1598,14 @@ esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_le
     s_fido_key_unlocked = false;
     s_unlocked_by_pin = false;
     s_passkey_count = 0;
+    if (s_fido_idle_timer) {
+        esp_timer_stop(s_fido_idle_timer);
+    }
     vk_ctap2_on_lock();
-    if (pin_changed) {
+    if (pin_changed && pk_err == ESP_OK) {
         s_pin_retries = s_pin_max_retries;
         nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
     }
     xSemaphoreGive(s_mutex);
-    return ESP_OK;
+    return pk_err;
 }
