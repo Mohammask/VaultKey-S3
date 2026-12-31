@@ -96,11 +96,13 @@ static size_t status_traced(uint8_t *rsp, const char *cmd, uint8_t status, const
     return 1;
 }
 
-/* Ephemeral ECDH P-256 key-agreement pair & PIN token (internal SRAM only) */
+/* Shared CTAP2 state guarded by s_state_mux (leaf spinlock: never held across I/O, crypto, or other locks) */
+static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t s_ka_priv[32];
 static uint8_t s_ka_pub[65];
 static uint8_t s_pin_token[16];
 static bool s_pin_token_valid = false;
+static uint32_t s_pin_token_gen = 0;
 #define CTAP2_RTC_PIN_MAGIC             0x564B5031u /* "VKP1" */
 
 typedef struct {
@@ -120,7 +122,7 @@ static uint32_t ctap2_rtc_checksum(uint32_t magic, uint8_t fails)
 static uint8_t s_consec_pin_fails = 0;
 static bool s_power_cycled = false;
 
-static void ctap2_rtc_save_fails(uint8_t fails)
+static void ctap2_rtc_save_fails_locked(uint8_t fails)
 {
     if (fails > 3u) {
         fails = 3u;
@@ -134,11 +136,44 @@ static void ctap2_rtc_save_fails(uint8_t fails)
     s_rtc_pin_state.checksum = ctap2_rtc_checksum(CTAP2_RTC_PIN_MAGIC, fails);
 }
 
+static void ctap2_rtc_save_fails(uint8_t fails)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    ctap2_rtc_save_fails_locked(fails);
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+static uint8_t ctap2_get_consec_fails(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    uint8_t fails = s_consec_pin_fails;
+    portEXIT_CRITICAL(&s_state_mux);
+    return fails;
+}
+
+static uint8_t ctap2_inc_consec_fails(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    uint8_t next = (s_consec_pin_fails < 3u) ? (uint8_t)(s_consec_pin_fails + 1u) : 3u;
+    ctap2_rtc_save_fails_locked(next);
+    portEXIT_CRITICAL(&s_state_mux);
+    return next;
+}
+
+static uint32_t ctap2_get_token_gen(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    uint32_t gen = s_pin_token_gen;
+    portEXIT_CRITICAL(&s_state_mux);
+    return gen;
+}
+
 /* Single-threaded vk_fido_task scratch buffers (kept off task stack) */
 static vk_passkey_record_t s_mkcred_rec;
 static vk_passkey_record_t s_assert_matches[CTAP2_MAX_MULTI_ASSERT];
+static vk_passkey_record_t s_next_cur_rec;
 
-/* Multi-assertion session state for authenticatorGetNextAssertion (0x08) */
+/* Multi-assertion session state for authenticatorGetNextAssertion (0x08), guarded by s_state_mux */
 static vk_passkey_record_t s_next_asserts[CTAP2_MAX_MULTI_ASSERT];
 static size_t s_next_total = 0;
 static size_t s_next_idx = 0;
@@ -147,21 +182,44 @@ static uint8_t s_next_uv = 0;
 static bool s_next_include_user = true;
 static int64_t s_next_deadline_us = 0;
 
-static void clear_next_assertions(void)
+static void clear_next_assertions_locked(void)
 {
-    vk_crypto_zeroize(s_next_asserts, sizeof(s_next_asserts));
+    if (s_next_total > 0) {
+        vk_crypto_zeroize(s_next_asserts, sizeof(s_next_asserts));
+    }
+    vk_crypto_zeroize(s_next_cdh, sizeof(s_next_cdh));
     s_next_total = 0;
     s_next_idx = 0;
+    s_next_uv = 0;
+    s_next_include_user = false;
     s_next_deadline_us = 0;
+}
+
+static void clear_next_assertions(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    clear_next_assertions_locked();
+    portEXIT_CRITICAL(&s_state_mux);
 }
 
 static void regen_ka_keypair(void)
 {
-    vk_crypto_zeroize(s_ka_priv, sizeof(s_ka_priv));
-    vk_crypto_zeroize(s_ka_pub, sizeof(s_ka_pub));
-    if (vk_crypto_p256_keypair(s_ka_priv, s_ka_pub) != ESP_OK) {
+    uint8_t new_priv[32];
+    uint8_t new_pub[65];
+    if (vk_crypto_p256_keypair(new_priv, new_pub) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to generate P-256 key-agreement pair");
+        portENTER_CRITICAL(&s_state_mux);
+        vk_crypto_zeroize(s_ka_priv, sizeof(s_ka_priv));
+        vk_crypto_zeroize(s_ka_pub, sizeof(s_ka_pub));
+        portEXIT_CRITICAL(&s_state_mux);
+        return;
     }
+    portENTER_CRITICAL(&s_state_mux);
+    memcpy(s_ka_priv, new_priv, sizeof(s_ka_priv));
+    memcpy(s_ka_pub, new_pub, sizeof(s_ka_pub));
+    portEXIT_CRITICAL(&s_state_mux);
+    vk_crypto_zeroize(new_priv, sizeof(new_priv));
+    vk_crypto_zeroize(new_pub, sizeof(new_pub));
 }
 
 static void refresh_led_after_fido(void)
@@ -226,8 +284,15 @@ static bool parse_cose_peer_pubkey(vk_cbor_dec_t *d, uint8_t out_pub65[65])
 
 static bool compute_shared_secret(const uint8_t peer_pub65[65], uint8_t out_secret32[32])
 {
+    uint8_t ka_priv_copy[32];
+    portENTER_CRITICAL(&s_state_mux);
+    memcpy(ka_priv_copy, s_ka_priv, sizeof(ka_priv_copy));
+    portEXIT_CRITICAL(&s_state_mux);
+
     uint8_t raw_x[32];
-    if (vk_crypto_p256_ecdh(s_ka_priv, peer_pub65, raw_x) != ESP_OK) {
+    esp_err_t ecdh_err = vk_crypto_p256_ecdh(ka_priv_copy, peer_pub65, raw_x);
+    vk_crypto_zeroize(ka_priv_copy, sizeof(ka_priv_copy));
+    if (ecdh_err != ESP_OK) {
         return false;
     }
     esp_err_t err = vk_crypto_sha256(raw_x, 32, out_secret32);
@@ -244,6 +309,23 @@ static bool verify_pin_auth_16(const uint8_t *key, size_t key_len,
     if (vk_crypto_hmac_sha256(key, key_len, msg, msg_len, mac) != ESP_OK) return false;
     bool match = vk_crypto_ct_equal(mac, param, 16);
     vk_crypto_zeroize(mac, sizeof(mac));
+    return match;
+}
+
+static bool verify_pin_token_auth(const uint8_t cdh[32], const uint8_t *param, size_t param_len)
+{
+    uint8_t tok_copy[16];
+    portENTER_CRITICAL(&s_state_mux);
+    bool valid = s_pin_token_valid;
+    if (valid) {
+        memcpy(tok_copy, s_pin_token, sizeof(tok_copy));
+    }
+    portEXIT_CRITICAL(&s_state_mux);
+    if (!valid) {
+        return false;
+    }
+    bool match = verify_pin_auth_16(tok_copy, sizeof(tok_copy), cdh, 32, param, param_len);
+    vk_crypto_zeroize(tok_copy, sizeof(tok_copy));
     return match;
 }
 
@@ -504,11 +586,15 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
     }
 
     case 0x02: { /* getKeyAgreement */
+        uint8_t ka_pub_copy[65];
+        portENTER_CRITICAL(&s_state_mux);
+        memcpy(ka_pub_copy, s_ka_pub, sizeof(ka_pub_copy));
+        portEXIT_CRITICAL(&s_state_mux);
         vk_cbor_enc_t e;
         vk_cbor_enc_init(&e, rsp + 1, rsp_cap - 1);
         vk_cbor_enc_map(&e, 1);
         vk_cbor_enc_uint(&e, 0x01);
-        encode_cose_p256_key(&e, -25, s_ka_pub);
+        encode_cose_p256_key(&e, -25, ka_pub_copy);
         out_len = 1 + e.len;
         break;
     }
@@ -568,7 +654,7 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
             out_len = status_only(rsp, CTAP2_ERR_PIN_BLOCKED);
             break;
         }
-        if (s_consec_pin_fails >= 3) {
+        if (ctap2_get_consec_fails() >= 3) {
             out_len = status_only(rsp, CTAP2_ERR_PIN_AUTH_BLOCKED);
             break;
         }
@@ -610,20 +696,27 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
         uint8_t new_digest[32];
         vk_crypto_sha256(new_pin_plain, new_len, new_digest);
         vk_crypto_zeroize(new_pin_plain, sizeof(new_pin_plain));
+        uint32_t pin_gen = ctap2_get_token_gen();
         esp_err_t err = vk_fido_store_change_pin_ex(old_hash16, new_digest, vek_ptr, ux_keepalive_adapter, &proc_bridge);
         vk_crypto_zeroize(old_hash16, sizeof(old_hash16));
         vk_crypto_zeroize(new_digest, sizeof(new_digest));
         if (err == ESP_OK) {
-            ctap2_rtc_save_fails(0);
             /* Per CTAP2 spec, invalidate existing pinToken on changePIN */
+            portENTER_CRITICAL(&s_state_mux);
+            if (s_pin_token_gen == pin_gen) {
+                ctap2_rtc_save_fails_locked(0);
+            }
             vk_crypto_zeroize(s_pin_token, sizeof(s_pin_token));
             s_pin_token_valid = false;
+            s_pin_token_gen++;
+            clear_next_assertions_locked();
+            portEXIT_CRITICAL(&s_state_mux);
         } else if (err == ESP_ERR_NOT_ALLOWED) {
             out_len = status_only(rsp, CTAP2_ERR_PIN_BLOCKED);
         } else if (err == ESP_ERR_INVALID_RESPONSE) {
-            ctap2_rtc_save_fails((s_consec_pin_fails < 3u) ? (uint8_t)(s_consec_pin_fails + 1u) : 3u);
+            uint8_t fails = ctap2_inc_consec_fails();
             regen_ka_keypair();
-            out_len = status_only(rsp, (s_consec_pin_fails >= 3) ? CTAP2_ERR_PIN_AUTH_BLOCKED : CTAP2_ERR_PIN_INVALID);
+            out_len = status_only(rsp, (fails >= 3) ? CTAP2_ERR_PIN_AUTH_BLOCKED : CTAP2_ERR_PIN_INVALID);
         } else {
             out_len = status_only(rsp, CTAP2_ERR_PROCESSING);
         }
@@ -639,7 +732,7 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
             out_len = status_only(rsp, CTAP2_ERR_PIN_BLOCKED);
             break;
         }
-        if (s_consec_pin_fails >= 3) {
+        if (ctap2_get_consec_fails() >= 3) {
             out_len = status_only(rsp, CTAP2_ERR_PIN_AUTH_BLOCKED);
             break;
         }
@@ -661,6 +754,7 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
             break;
         }
         if (keepalive_cb) keepalive_cb(keepalive_ctx, CTAP2_KEEPALIVE_PROCESSING);
+        uint32_t pin_gen = ctap2_get_token_gen();
         esp_err_t verr = vk_fido_store_verify_pin_and_unlock_ex(pin_hash16, vek_ptr, ux_keepalive_adapter, &proc_bridge);
         vk_crypto_zeroize(pin_hash16, sizeof(pin_hash16));
         if (verr != ESP_OK) {
@@ -668,19 +762,35 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
             if (verr == ESP_ERR_NOT_ALLOWED) {
                 out_len = status_only(rsp, CTAP2_ERR_PIN_BLOCKED);
             } else {
-                ctap2_rtc_save_fails((s_consec_pin_fails < 3u) ? (uint8_t)(s_consec_pin_fails + 1u) : 3u);
+                uint8_t fails = ctap2_inc_consec_fails();
                 regen_ka_keypair();
-                out_len = status_only(rsp, (s_consec_pin_fails >= 3) ? CTAP2_ERR_PIN_AUTH_BLOCKED : CTAP2_ERR_PIN_INVALID);
+                out_len = status_only(rsp, (fails >= 3) ? CTAP2_ERR_PIN_AUTH_BLOCKED : CTAP2_ERR_PIN_INVALID);
             }
             break;
         }
-        ctap2_rtc_save_fails(0);
-        vk_crypto_random(s_pin_token, sizeof(s_pin_token));
-        s_pin_token_valid = true;
+
+        uint8_t new_tok[16];
+        vk_crypto_random(new_tok, sizeof(new_tok));
+        bool published = false;
+        portENTER_CRITICAL(&s_state_mux);
+        if (s_pin_token_gen == pin_gen) {
+            ctap2_rtc_save_fails_locked(0);
+            memcpy(s_pin_token, new_tok, sizeof(s_pin_token));
+            s_pin_token_valid = true;
+            published = true;
+        }
+        portEXIT_CRITICAL(&s_state_mux);
+        if (!published) {
+            vk_crypto_zeroize(new_tok, sizeof(new_tok));
+            vk_crypto_zeroize(shared, sizeof(shared));
+            out_len = status_only(rsp, CTAP2_ERR_OPERATION_DENIED);
+            break;
+        }
 
         /* PIN Protocol v1: strictly 16-byte pinToken -> CBOR 0x00 A1 02 50 <16B> (20B total) */
         uint8_t token_enc[16];
-        vk_crypto_aes256_cbc_encrypt_nopad(shared, zero_iv, s_pin_token, sizeof(s_pin_token), token_enc);
+        vk_crypto_aes256_cbc_encrypt_nopad(shared, zero_iv, new_tok, sizeof(new_tok), token_enc);
+        vk_crypto_zeroize(new_tok, sizeof(new_tok));
         vk_crypto_zeroize(shared, sizeof(shared));
 
         vk_cbor_enc_t e;
@@ -891,8 +1001,8 @@ static size_t handle_make_credential(const uint8_t *params, size_t params_len,
         if (pin_set && vk_fido_store_get_pin_retries() == 0) {
             return status_traced(rsp, "MKCRED", CTAP2_ERR_PIN_BLOCKED, "blocked");
         }
-        if ((has_pin_proto && pin_proto != 1) || !s_pin_token_valid ||
-            !verify_pin_auth_16(s_pin_token, sizeof(s_pin_token), cdh, 32, pin_auth, pin_auth_len)) {
+        if ((has_pin_proto && pin_proto != 1) ||
+            !verify_pin_token_auth(cdh, pin_auth, pin_auth_len)) {
             return status_traced(rsp, "MKCRED", CTAP2_ERR_PIN_AUTH_INVALID, "pa_bad");
         }
         uv_verified = true;
@@ -1207,8 +1317,8 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
         if (pin_set && vk_fido_store_get_pin_retries() == 0) {
             return status_traced(rsp, "GETASS", CTAP2_ERR_PIN_BLOCKED, "blocked");
         }
-        if ((has_pin_proto && pin_proto != 1) || !s_pin_token_valid ||
-            !verify_pin_auth_16(s_pin_token, sizeof(s_pin_token), cdh, 32, pin_auth, pin_auth_len)) {
+        if ((has_pin_proto && pin_proto != 1) ||
+            !verify_pin_token_auth(cdh, pin_auth, pin_auth_len)) {
             return status_traced(rsp, "GETASS", CTAP2_ERR_PIN_AUTH_INVALID, "pa_bad");
         }
         uv_verified = true;
@@ -1223,6 +1333,7 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
                              lk_detail);
     }
 
+    uint32_t op_gen = ctap2_get_token_gen();
     uint8_t rp_id_hash[32];
     vk_crypto_sha256((const uint8_t *)rp_id, strlen(rp_id), rp_id_hash);
 
@@ -1291,13 +1402,18 @@ static size_t handle_get_assertion(const uint8_t *params, size_t params_len,
                                 : (uv_verified ? "nd_uv" : "nd")));
 
     if (match_count > 1 && rsp[0] == CTAP2_OK) {
-        memcpy(s_next_asserts, s_assert_matches, match_count * sizeof(vk_passkey_record_t));
-        s_next_total = match_count;
-        s_next_idx = 1;
-        memcpy(s_next_cdh, cdh, 32);
-        s_next_uv = uv_verified ? CTAP2_FLAG_UV : 0u;
-        s_next_include_user = include_user;
-        s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
+        int64_t deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
+        portENTER_CRITICAL(&s_state_mux);
+        if (s_pin_token_gen == op_gen) {
+            memcpy(s_next_asserts, s_assert_matches, match_count * sizeof(vk_passkey_record_t));
+            s_next_total = match_count;
+            s_next_idx = 1;
+            memcpy(s_next_cdh, cdh, 32);
+            s_next_uv = uv_verified ? CTAP2_FLAG_UV : 0u;
+            s_next_include_user = include_user;
+            s_next_deadline_us = deadline_us;
+        }
+        portEXIT_CRITICAL(&s_state_mux);
     }
 
 cleanup:
@@ -1308,23 +1424,51 @@ cleanup:
 static size_t handle_get_next_assertion(uint8_t *rsp, size_t rsp_cap)
 {
     int64_t now = esp_timer_get_time();
+    uint8_t cdh_copy[32];
+    uint8_t uv_flag = 0;
+    bool include_user = false;
+    bool have_rec = false;
+    bool exhausted = false;
+
+    portENTER_CRITICAL(&s_state_mux);
     if (s_next_total == 0 || s_next_idx >= s_next_total || now > s_next_deadline_us) {
-        clear_next_assertions();
+        clear_next_assertions_locked();
+    } else {
+        s_next_cur_rec = s_next_asserts[s_next_idx];
+        vk_crypto_zeroize(&s_next_asserts[s_next_idx], sizeof(vk_passkey_record_t));
+        s_next_idx++;
+        memcpy(cdh_copy, s_next_cdh, sizeof(cdh_copy));
+        uv_flag = s_next_uv;
+        include_user = s_next_include_user || s_next_cur_rec.is_discoverable;
+        exhausted = (s_next_idx >= s_next_total);
+        if (exhausted) {
+            clear_next_assertions_locked();
+        }
+        have_rec = true;
+    }
+    portEXIT_CRITICAL(&s_state_mux);
+
+    if (!have_rec) {
         return status_only(rsp, CTAP2_ERR_NOT_ALLOWED);
     }
 
-    vk_passkey_record_t *rec = &s_next_asserts[s_next_idx++];
-    uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | s_next_uv);
+    uint8_t flags = (uint8_t)(CTAP2_FLAG_UP | uv_flag);
     uint32_t new_sc = 0;
-    if (vk_fido_store_bump_sign_count(rec->id, rec->is_discoverable, &new_sc) != ESP_OK) {
+    if (vk_fido_store_bump_sign_count(s_next_cur_rec.id, s_next_cur_rec.is_discoverable, &new_sc) != ESP_OK) {
+        vk_crypto_zeroize(&s_next_cur_rec, sizeof(s_next_cur_rec));
         clear_next_assertions();
         return status_only(rsp, CTAP2_ERR_PROCESSING);
     }
-    size_t out_len = build_assertion_response(rec, s_next_cdh, flags, new_sc, 1,
-                                              s_next_include_user || rec->is_discoverable, rsp, rsp_cap);
-    s_next_deadline_us = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
-    if (s_next_idx >= s_next_total) {
-        clear_next_assertions();
+    size_t out_len = build_assertion_response(&s_next_cur_rec, cdh_copy, flags, new_sc, 1,
+                                              include_user, rsp, rsp_cap);
+    vk_crypto_zeroize(&s_next_cur_rec, sizeof(s_next_cur_rec));
+    if (!exhausted) {
+        int64_t next_deadline = esp_timer_get_time() + CTAP2_NEXT_ASSERT_TIMEOUT_US;
+        portENTER_CRITICAL(&s_state_mux);
+        if (s_next_total > 0 && s_next_idx < s_next_total) {
+            s_next_deadline_us = next_deadline;
+        }
+        portEXIT_CRITICAL(&s_state_mux);
     }
     return out_len;
 }
@@ -1355,11 +1499,7 @@ static size_t handle_reset(uint8_t *rsp,
         return status_only(rsp, CTAP2_ERR_USER_ACTION_TIMEOUT);
     }
 
-    clear_next_assertions();
-    vk_crypto_zeroize(s_pin_token, sizeof(s_pin_token));
-    s_pin_token_valid = false;
-    ctap2_rtc_save_fails(0);
-    regen_ka_keypair();
+    vk_ctap2_invalidate_pin_token();
     return (vk_fido_store_reset() == ESP_OK)
            ? status_only(rsp, CTAP2_OK)
            : status_only(rsp, CTAP2_ERR_PROCESSING);
@@ -1632,11 +1772,26 @@ esp_err_t vk_ctap2_init(void)
     return ESP_OK;
 }
 
-void vk_ctap2_invalidate_pin_token(void)
+void vk_ctap2_on_lock(void)
 {
+    /* Keep s_consec_pin_fails / s_rtc_pin_state intact so locking cannot bypass 0x34 lockout */
+    portENTER_CRITICAL(&s_state_mux);
     vk_crypto_zeroize(s_pin_token, sizeof(s_pin_token));
     s_pin_token_valid = false;
-    ctap2_rtc_save_fails(0);
+    s_pin_token_gen++;
+    clear_next_assertions_locked();
+    portEXIT_CRITICAL(&s_state_mux);
+}
+
+void vk_ctap2_invalidate_pin_token(void)
+{
+    portENTER_CRITICAL(&s_state_mux);
+    vk_crypto_zeroize(s_pin_token, sizeof(s_pin_token));
+    s_pin_token_valid = false;
+    s_pin_token_gen++;
+    clear_next_assertions_locked();
+    ctap2_rtc_save_fails_locked(0);
+    portEXIT_CRITICAL(&s_state_mux);
     regen_ka_keypair();
 }
 

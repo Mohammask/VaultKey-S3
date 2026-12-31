@@ -1365,7 +1365,14 @@ vk_status_t vk_storage_export_begin(vk_transport_id_t transport, uint32_t *out_t
 
     uint8_t *fmeta = NULL, *fpk = NULL;
     size_t fmeta_len = 0, fpk_len = 0;
-    vk_fido_store_read_backup_blobs(&fmeta, &fmeta_len, &fpk, &fpk_len);
+    if (vk_fido_store_read_backup_blobs(&fmeta, &fmeta_len, &fpk, &fpk_len) != ESP_OK) {
+        free(hdr);
+        free(ent);
+        if (fmeta) free(fmeta);
+        if (fpk) free(fpk);
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_STORAGE;
+    }
 
     /*
      * Snapshot format:

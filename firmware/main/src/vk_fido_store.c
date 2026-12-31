@@ -1,5 +1,6 @@
 #include "vk_fido_store.h"
 #include "vk_crypto.h"
+#include "vk_ctap2.h"
 #include "board_config.h"
 
 #include "cJSON.h"
@@ -647,6 +648,7 @@ void vk_fido_store_lock(void)
     vk_crypto_zeroize(s_fido_key, sizeof(s_fido_key));
     s_fido_key_unlocked = false;
     s_unlocked_by_pin = false;
+    vk_ctap2_on_lock();
     if (s_fido_idle_timer) {
         esp_timer_stop(s_fido_idle_timer);
     }
@@ -1235,6 +1237,10 @@ esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint3
 {
     (void)is_discoverable;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (!s_fido_key_unlocked) {
+        xSemaphoreGive(s_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
     if (id == 0u) {
         uint32_t next_sc = s_nondisc_sc + 1u;
         esp_err_t nerr = nvs_save_u32(VK_NVS_KEY_NONDISC_SC, next_sc);
@@ -1246,10 +1252,6 @@ esp_err_t vk_fido_store_bump_sign_count(uint32_t id, bool is_discoverable, uint3
         if (out_new_count) *out_new_count = s_nondisc_sc;
         xSemaphoreGive(s_mutex);
         return ESP_OK;
-    }
-    if (!s_fido_key_unlocked) {
-        xSemaphoreGive(s_mutex);
-        return ESP_ERR_INVALID_STATE;
     }
 
     vk_passkey_record_t *arr = NULL;
@@ -1439,15 +1441,34 @@ esp_err_t vk_fido_store_read_backup_blobs(uint8_t **out_meta, size_t *out_meta_l
     *out_meta_len = 0;
     *out_pk = NULL;
     *out_pk_len = 0;
+    esp_err_t err = ESP_OK;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     if (file_exists(VK_FIDO_META_PATH)) {
-        read_file_all(VK_FIDO_META_PATH, out_meta, out_meta_len);
+        err = read_file_all(VK_FIDO_META_PATH, out_meta, out_meta_len);
+        if (err == ESP_ERR_NOT_FOUND) {
+            err = ESP_OK;
+        }
     }
-    if (file_exists(VK_FIDO_PASSKEYS_PATH)) {
-        read_file_all(VK_FIDO_PASSKEYS_PATH, out_pk, out_pk_len);
+    if (err == ESP_OK && file_exists(VK_FIDO_PASSKEYS_PATH)) {
+        err = read_file_all(VK_FIDO_PASSKEYS_PATH, out_pk, out_pk_len);
+        if (err == ESP_ERR_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    }
+    if (err != ESP_OK) {
+        if (*out_meta) {
+            free(*out_meta);
+            *out_meta = NULL;
+            *out_meta_len = 0;
+        }
+        if (*out_pk) {
+            free(*out_pk);
+            *out_pk = NULL;
+            *out_pk_len = 0;
+        }
     }
     xSemaphoreGive(s_mutex);
-    return ESP_OK;
+    return err;
 }
 
 bool vk_fido_store_backup_valid(const uint8_t *meta, size_t meta_len,
@@ -1533,6 +1554,7 @@ esp_err_t vk_fido_store_restore_backup_blobs(const uint8_t *meta, size_t meta_le
     s_fido_key_unlocked = false;
     s_unlocked_by_pin = false;
     s_passkey_count = 0;
+    vk_ctap2_on_lock();
     if (pin_changed) {
         s_pin_retries = s_pin_max_retries;
         nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
