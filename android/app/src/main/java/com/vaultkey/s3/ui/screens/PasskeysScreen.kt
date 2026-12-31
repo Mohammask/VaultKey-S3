@@ -540,7 +540,7 @@ fun PasskeysScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailRow("DISPLAY NAME", pk.userDisplayName.ifBlank { "None" })
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        DetailRow("SIGN COUNT", pk.signCount.toString())
+                        DetailRow("SIGN COUNTER", pk.signCount.toString())
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         val createdStr = remember(pk.createdAt) {
                             if (pk.createdAt > 1_000_000_000L) {
@@ -810,11 +810,7 @@ private fun PasskeyCard(
     } else {
         MaterialTheme.colorScheme.surfaceContainer
     }
-    val usageText = when (passkey.signCount) {
-        0L -> "Not used yet"
-        1L -> "Used once"
-        else -> "Used ${passkey.signCount} times"
-    }
+    val signCounterText = "Sign counter: ${passkey.signCount}"
 
     Surface(
         modifier = Modifier
@@ -901,7 +897,7 @@ private fun PasskeyCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                     )
                     Text(
-                        text = usageText,
+                        text = signCounterText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1

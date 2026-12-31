@@ -63,6 +63,12 @@
 2. **Install Android app:** Download `app-release.apk` from [**GitHub Releases**](https://github.com/Mohammask/VaultKey-S3/releases/latest) and verify it against `SHA256SUMS.txt`.
 3. **Initialize vault:** Connect via **Bluetooth LE** or **USB-OTG**, set a strong Master Password, and optionally set a FIDO2 PIN under **Passkeys**.
 
+## Backup & Restore
+
+`.vkbk` backups are portable across supported ESP32-S3 boards.
+If you restore the same backup onto a second board and use both boards alternately on sites that strictly enforce FIDO2 `sign_count` clone detection, the older board will be rejected.
+For daily multi-key use, register each board as a separate passkey and keep `.vkbk` backups for recovery.
+
 ## Security Architecture
 
 | Layer | Design |
