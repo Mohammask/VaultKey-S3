@@ -1446,6 +1446,7 @@ vk_status_t vk_fido_store_delete_by_id(uint32_t id)
         memmove(&arr[found], &arr[found + 1], (cnt - 1 - (size_t)found) * sizeof(vk_passkey_record_t));
     }
     cnt--;
+    vk_crypto_zeroize(&arr[cnt], sizeof(arr[cnt]));
     esp_err_t err = save_passkeys_locked(arr, cnt, next_id);
     free_records(arr, cnt);
     reset_idle_timer_locked();

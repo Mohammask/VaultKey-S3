@@ -1280,6 +1280,7 @@ vk_status_t vk_storage_delete_entry(vk_transport_id_t transport, uint32_t id)
         memmove(&arr[found], &arr[found + 1], (cnt - 1 - (size_t)found) * sizeof(vk_entry_full_t));
     }
     cnt--;
+    vk_crypto_zeroize(&arr[cnt], sizeof(arr[cnt]));
 
     esp_err_t err = vk_save_entries_locked(arr, cnt, next_id);
     vk_free_entries_array(arr, cnt);
