@@ -46,6 +46,7 @@ typedef struct {
     vk_rx_evt_type_t type;
     vk_transport_id_t transport;
     bool connected;
+    uint32_t gen;
     uint16_t len;
     uint8_t *data;
 } vk_rx_msg_t;
@@ -1205,23 +1206,53 @@ static void vk_ingest_bytes(vk_transport_id_t transport, const uint8_t *data, si
     }
 }
 
+static void vk_sync_conn_generations(uint32_t last_conn_gen[VK_TRANSPORT_COUNT])
+{
+    bool reset_any = false;
+    for (int t = 0; t < VK_TRANSPORT_COUNT; t++) {
+        uint32_t cur = s_conn_gen[t];
+        if (cur != last_conn_gen[t]) {
+            last_conn_gen[t] = cur;
+            s_sessions[t].connected = false;
+            vk_session_reset((vk_transport_id_t)t);
+            reset_any = true;
+        }
+    }
+    if (reset_any) {
+        vk_refresh_led();
+    }
+}
+
 static void vk_cmd_task(void *arg)
 {
     (void)arg;
     vk_rx_msg_t msg;
+    uint32_t last_conn_gen[VK_TRANSPORT_COUNT] = {0};
+
+    for (int t = 0; t < VK_TRANSPORT_COUNT; t++) {
+        last_conn_gen[t] = s_conn_gen[t];
+    }
 
     while (1) {
+        vk_sync_conn_generations(last_conn_gen);
         if (xQueueReceive(s_rx_queue, &msg, portMAX_DELAY) == pdTRUE) {
+            vk_sync_conn_generations(last_conn_gen);
             if (msg.type == RX_EVT_STATE) {
-                s_sessions[msg.transport].connected = msg.connected;
                 if (msg.connected) {
-                    s_touch_cancel[msg.transport] = false;
-                } else {
+                    if (msg.gen == s_conn_gen[msg.transport]) {
+                        s_sessions[msg.transport].connected = true;
+                        s_touch_cancel[msg.transport] = false;
+                        vk_refresh_led();
+                    }
+                } else if (s_sessions[msg.transport].connected || s_sessions[msg.transport].session_ready) {
+                    s_sessions[msg.transport].connected = false;
                     vk_session_reset(msg.transport);
+                    vk_refresh_led();
                 }
-                vk_refresh_led();
             } else if (msg.type == RX_EVT_DATA && msg.data) {
-                vk_ingest_bytes(msg.transport, msg.data, msg.len);
+                if (msg.gen == s_conn_gen[msg.transport]) {
+                    vk_ingest_bytes(msg.transport, msg.data, msg.len);
+                }
                 vk_crypto_zeroize(msg.data, msg.len);
                 free(msg.data);
             }
@@ -1260,9 +1291,10 @@ esp_err_t vk_cmd_handler_init(void)
 
 void vk_cmd_on_transport_rx(vk_transport_id_t transport, const uint8_t *data, size_t len)
 {
-    if (!s_rx_queue || !data || len == 0) {
+    if (!s_rx_queue || transport < 0 || transport >= VK_TRANSPORT_COUNT || !data || len == 0) {
         return;
     }
+    uint32_t gen = s_conn_gen[transport];
     uint8_t *copy = malloc(len);
     if (!copy) {
         ESP_LOGE(TAG, "OOM queuing %u RX bytes", (unsigned)len);
@@ -1274,6 +1306,7 @@ void vk_cmd_on_transport_rx(vk_transport_id_t transport, const uint8_t *data, si
         .type = RX_EVT_DATA,
         .transport = transport,
         .connected = true,
+        .gen = gen,
         .len = (uint16_t)len,
         .data = copy,
     };
@@ -1286,12 +1319,16 @@ void vk_cmd_on_transport_rx(vk_transport_id_t transport, const uint8_t *data, si
 
 void vk_cmd_on_transport_state(vk_transport_id_t transport, bool connected)
 {
-    if (!connected && transport >= 0 && transport < VK_TRANSPORT_COUNT) {
+    if (transport < 0 || transport >= VK_TRANSPORT_COUNT) {
+        return;
+    }
+    if (!connected) {
         /* Increment disconnect epoch and cancel any active BOOT prompt immediately */
         s_conn_gen[transport]++;
         atomic_thread_fence(memory_order_seq_cst);
         s_touch_cancel[transport] = true;
     }
+    uint32_t gen = s_conn_gen[transport];
     if (!s_rx_queue) {
         return;
     }
@@ -1299,6 +1336,7 @@ void vk_cmd_on_transport_state(vk_transport_id_t transport, bool connected)
         .type = RX_EVT_STATE,
         .transport = transport,
         .connected = connected,
+        .gen = gen,
         .len = 0,
         .data = NULL,
     };
