@@ -465,6 +465,12 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
     }
 
     case VK_CMD_TIME_SYNC: {
+        /* Reject cross-transport clock writes while another session holds the unlocked vault */
+        if (vk_storage_get_lock_state() == VK_LOCK_STATE_UNLOCKED &&
+            !vk_storage_is_unlocked_for(transport)) {
+            vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
+            break;
+        }
         cJSON *jtime = cJSON_GetObjectItem(req, "unix_time");
         if (!cJSON_IsNumber(jtime) || jtime->valuedouble <= 0) {
             vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_BAD_FORMAT, NULL);
