@@ -49,6 +49,7 @@ object ProtocolConstants {
     // Section 4.1: Inner Command Header
     const val INNER_HEADER_SIZE = 2
     const val BACKUP_DEFAULT_CHUNK_SIZE = 1024
+    const val MAX_BACKUP_SIZE = 512 * 1024
 }
 
 enum class Opcode(val code: Byte) {

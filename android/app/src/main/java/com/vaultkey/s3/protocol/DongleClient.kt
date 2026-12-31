@@ -353,8 +353,13 @@ class DongleClient(
     suspend fun exportEncryptedVault(onProgress: (Float) -> Unit = {}): Pair<ByteArray, String> {
         val (_, beginBody) = sendCommandRaw(opcode = Opcode.CMD_EXPORT_BEGIN, body = ByteArray(0))
         val meta = ProtocolJson.fromJsonBytes<ExportBeginResponse>(beginBody)
-        if (meta.totalSize <= 0) {
-            throw DongleProtocolException(StatusCode.ERR_INVALID_FORMAT, message = "Empty vault export snapshot")
+        if (meta.totalSize !in 1..ProtocolConstants.MAX_BACKUP_SIZE) {
+            val msg = if (meta.totalSize <= 0) {
+                "Empty vault export snapshot"
+            } else {
+                "Backup snapshot exceeds ${ProtocolConstants.MAX_BACKUP_SIZE / 1024} KB limit (${meta.totalSize} bytes)"
+            }
+            throw DongleProtocolException(StatusCode.ERR_INVALID_FORMAT, message = msg)
         }
 
         val out = ByteArrayOutputStream(meta.totalSize)
@@ -366,6 +371,13 @@ class DongleClient(
             )
             if (chunkBytes.isEmpty()) {
                 throw DongleProtocolException(StatusCode.ERR_INVALID_FORMAT, message = "Unexpected empty export chunk at $offset")
+            }
+            val remaining = meta.totalSize - offset
+            if (chunkBytes.size > remaining || chunkBytes.size > ProtocolConstants.MAX_BACKUP_SIZE - offset) {
+                throw DongleProtocolException(
+                    StatusCode.ERR_INVALID_FORMAT,
+                    message = "Export chunk exceeds declared backup size (offset=$offset, chunk=${chunkBytes.size}, total=${meta.totalSize})"
+                )
             }
             out.write(chunkBytes)
             offset += chunkBytes.size

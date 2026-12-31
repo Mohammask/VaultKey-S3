@@ -19,6 +19,7 @@ import com.vaultkey.s3.data.VaultSessionSnapshot
 import com.vaultkey.s3.protocol.AutoTypeMode
 import com.vaultkey.s3.protocol.DongleProtocolException
 import com.vaultkey.s3.protocol.PasskeySummary
+import com.vaultkey.s3.protocol.ProtocolConstants
 import com.vaultkey.s3.protocol.SessionDesyncException
 import com.vaultkey.s3.protocol.StatusCode
 import com.vaultkey.s3.protocol.TotpResponse
@@ -44,6 +45,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.security.SecureRandom
 import javax.crypto.Cipher
 
@@ -52,6 +55,28 @@ enum class AppTab(val label: String) {
     VAULT("Vault"),
     PASSKEYS("Passkeys"),
     SETTINGS("Settings")
+}
+
+internal fun readBoundedBackupBytes(
+    input: InputStream,
+    maxBytes: Int = ProtocolConstants.MAX_BACKUP_SIZE
+): ByteArray {
+    require(maxBytes >= 0) { "maxBytes must be non-negative" }
+    val out = ByteArrayOutputStream(minOf(maxBytes, 8 * 1024))
+    val buf = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val toRead = minOf(buf.size, (maxBytes - total) + 1)
+        val read = input.read(buf, 0, toRead)
+        if (read <= 0) break
+        total += read
+        if (total > maxBytes) {
+            val limitLabel = if (maxBytes % 1024 == 0) "${maxBytes / 1024} KB" else "$maxBytes bytes"
+            throw IllegalArgumentException("Backup file exceeds $limitLabel limit")
+        }
+        out.write(buf, 0, read)
+    }
+    return out.toByteArray()
 }
 
 data class BackupTransferState(
@@ -1439,7 +1464,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             }
             runCatching {
                 val blob = withContext(Dispatchers.IO) {
-                    app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    app.contentResolver.openInputStream(uri)?.use { readBoundedBackupBytes(it) }
                         ?: error("Unable to read selected backup file")
                 }
                 _uiState.update {
