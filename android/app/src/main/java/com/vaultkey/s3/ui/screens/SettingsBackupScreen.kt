@@ -263,11 +263,18 @@ fun SettingsBackupScreen(
             item {
                 SettingsGroupCard(title = "Security", icon = Icons.Rounded.Timer) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Auto-lock timeout",
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Auto-lock timeout",
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "Locks the connected app after inactivity (dongle hardware fallback is 5m)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         // Single balanced row of 5 equal-width chips so 15m never orphans onto row 2
                         Row(
                             modifier = Modifier.fillMaxWidth(),

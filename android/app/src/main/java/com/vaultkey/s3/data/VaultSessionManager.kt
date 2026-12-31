@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,7 +82,9 @@ class VaultSessionManager(
 
     private var activeClient: DongleClient? = null
     private var connectionObserverJob: Job? = null
-    private var autoLockJob: Job? = null
+    internal var autoLockJob: Job? = null
+        private set
+    internal var autoLockDelayMs: (Int) -> Long = { minutes -> minutes * 60_000L }
     private var lockoutCountdownJob: Job? = null
 
     suspend fun connectBle(address: String, name: String) {
@@ -238,8 +241,12 @@ class VaultSessionManager(
     }
 
     suspend fun lock() {
-        autoLockJob?.cancel()
+        val currentJob = currentCoroutineContext()[Job]
+        val pendingTimer = autoLockJob
         autoLockJob = null
+        if (pendingTimer != null && pendingTimer !== currentJob) {
+            pendingTimer.cancel()
+        }
         runCatching { activeClient?.lock() }
         clearVolatileSecrets()
         _session.update {
@@ -372,9 +379,11 @@ class VaultSessionManager(
         return status
     }
 
-    suspend fun getTotp(id: Int): TotpResponse {
+    suspend fun getTotp(id: Int, resetIdleTimer: Boolean = true): TotpResponse {
         val client = requireClient()
-        resetAutoLockTimer()
+        if (resetIdleTimer) {
+            resetAutoLockTimer()
+        }
         return client.getTotp(id)
     }
 
@@ -470,8 +479,9 @@ class VaultSessionManager(
         if (!_session.value.isUnlocked) return
         autoLockJob = scope.launch {
             val timeoutMinutes = preferencesRepository.preferences.first().autoLockMinutes
-            delay(timeoutMinutes * 60_000L)
-            if (_session.value.isUnlocked) {
+            delay(autoLockDelayMs(timeoutMinutes))
+            val myJob = currentCoroutineContext()[Job]
+            if (myJob?.isActive == true && autoLockJob === myJob && _session.value.isUnlocked) {
                 lock()
             }
         }

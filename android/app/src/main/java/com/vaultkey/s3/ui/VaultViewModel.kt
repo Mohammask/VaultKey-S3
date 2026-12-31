@@ -943,9 +943,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun fetchAndCacheTotp(entryId: Int): TotpResponse? {
+    private suspend fun fetchAndCacheTotp(entryId: Int, resetIdleTimer: Boolean = true): TotpResponse? {
         val fetchStartMs = SystemClock.elapsedRealtime()
-        val fetched = runCatching { sessionManager.getTotp(entryId) }.getOrNull() ?: return null
+        val fetched = runCatching { sessionManager.getTotp(entryId, resetIdleTimer = resetIdleTimer) }.getOrNull() ?: return null
         totpCache.put(entryId, fetched, fetchStartMs)
         recalculateTotpSnapshot()
         return totpCache.getValid(entryId)
@@ -976,7 +976,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
                 for (entry in needsFetch) {
                     if (!isActive || !isUiActive || !sessionState.value.isUnlocked) break
-                    val refreshed = fetchAndCacheTotp(entry.id)
+                    val refreshed = fetchAndCacheTotp(entry.id, resetIdleTimer = false)
                     if (refreshed == null && !sessionState.value.timeSynced) {
                         break
                     }
