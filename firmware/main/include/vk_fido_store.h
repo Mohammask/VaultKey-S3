@@ -69,6 +69,7 @@ bool vk_fido_store_is_pin_set(void);
 uint8_t vk_fido_store_get_pin_retries(void);
 uint8_t vk_fido_store_get_pin_max_retries(void);
 esp_err_t vk_fido_store_set_pin_max_retries(uint8_t max_retries);
+esp_err_t vk_fido_store_set_pin_max_retries_and_reset(uint8_t max_retries);
 bool vk_fido_store_has_meta(void);
 uint32_t vk_fido_store_get_passkey_count(void);
 int64_t vk_fido_store_get_boot_time_us(void);

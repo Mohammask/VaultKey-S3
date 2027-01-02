@@ -1075,7 +1075,12 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         }
 
         uint8_t opt_vek[VK_VEK_LEN];
-        const uint8_t *vek_ptr = vk_storage_copy_vek_if_unlocked(opt_vek) ? opt_vek : NULL;
+        if (!vk_storage_copy_vek_if_unlocked(opt_vek)) {
+            vk_crypto_zeroize(opt_vek, sizeof(opt_vek));
+            vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
+            break;
+        }
+        const uint8_t *vek_ptr = opt_vek;
         uint8_t new_digest[32];
         vk_crypto_sha256((const uint8_t *)jnew->valuestring, new_len, new_digest);
 
@@ -1096,14 +1101,6 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
                 cJSON_Delete(rsp);
                 break;
             }
-            if (!vek_ptr) {
-                vk_crypto_zeroize(new_digest, sizeof(new_digest));
-                vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
-                break;
-            }
-            if (has_max) {
-                vk_fido_store_set_pin_max_retries(new_max);
-            }
             ferr = vk_fido_store_recover_pin_with_vek(new_digest, vek_ptr);
         } else if (vk_fido_store_is_pin_set()) {
             if (vk_fido_store_get_pin_retries() == 0u) {
@@ -1118,25 +1115,25 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
                 vk_crypto_sha256((const uint8_t *)jcur->valuestring, strlen(jcur->valuestring), old_digest);
                 ferr = vk_fido_store_change_pin(old_digest, new_digest, vek_ptr);
                 vk_crypto_zeroize(old_digest, sizeof(old_digest));
-                if (ferr == ESP_OK && has_max) {
-                    vk_fido_store_set_pin_max_retries(new_max);
-                }
             }
         } else {
-            if (has_max) {
-                vk_fido_store_set_pin_max_retries(new_max);
-            }
             ferr = vk_fido_store_set_pin(new_digest, vek_ptr);
         }
         vk_crypto_zeroize(new_digest, sizeof(new_digest));
         vk_crypto_zeroize(opt_vek, sizeof(opt_vek));
+
+        if (ferr == ESP_OK) {
+            vk_ctap2_invalidate_pin_token();
+            if (has_max && vk_fido_store_set_pin_max_retries_and_reset(new_max) != ESP_OK) {
+                ferr = ESP_FAIL;
+            }
+        }
 
         vk_storage_touch_activity();
         cJSON *rsp = cJSON_CreateObject();
         uint8_t rem_after = vk_fido_store_get_pin_retries();
         uint8_t max_after = vk_fido_store_get_pin_max_retries();
         if (ferr == ESP_OK) {
-            vk_ctap2_invalidate_pin_token();
             cJSON_AddBoolToObject(rsp, "pin_set", true);
             cJSON_AddNumberToObject(rsp, "retries_remaining", (double)rem_after);
             cJSON_AddNumberToObject(rsp, "max_retries", (double)max_after);

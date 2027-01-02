@@ -1,5 +1,6 @@
 #include "vk_storage.h"
 #include "vk_crypto.h"
+#include "vk_ctap2.h"
 #include "vk_fido_store.h"
 #include "vk_totp.h"
 #include "vk_cmd_handler.h"
@@ -1785,6 +1786,18 @@ vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
         return VK_STATUS_ERR_BAD_FORMAT;
     }
 
+    /* Require space for the largest staged .tmp file (4 KB block rounded) plus LittleFS headroom */
+    size_t max_file_len = bak.hdr_len;
+    if (bak.ent_len > max_file_len) max_file_len = bak.ent_len;
+    if (bak.ver == 2u && bak.fmeta_len > max_file_len) max_file_len = bak.fmeta_len;
+    if (bak.ver == 2u && bak.fpk_len > max_file_len) max_file_len = bak.fpk_len;
+    size_t need_bytes = (((max_file_len + 4095u) / 4096u) * 4096u) + (16u * 1024u);
+    if (vk_storage_free_bytes() < need_bytes) {
+        vk_free_import_buf();
+        xSemaphoreGive(s_mutex);
+        return VK_STATUS_ERR_NO_SPACE;
+    }
+
     vk_vault_header_t old_hdr;
     bool hdr_changed = (vk_load_header(&old_hdr) != ESP_OK ||
                         memcmp(&old_hdr, bak.hdr, sizeof(old_hdr)) != 0);
@@ -1804,12 +1817,17 @@ vk_status_t vk_storage_import_confirm(vk_transport_id_t transport, bool touched)
     }
 
     if (bak.ver == 2u && (bak.fmeta || bak.fpk)) {
-        if (vk_fido_store_restore_backup_blobs(bak.fmeta, bak.fmeta_len, bak.fpk, bak.fpk_len) != ESP_OK) {
+        esp_err_t ferr = vk_fido_store_restore_backup_blobs(bak.fmeta, bak.fmeta_len, bak.fpk, bak.fpk_len);
+        if (ferr != ESP_OK) {
             vk_lock_all_locked();
             s_lock_state = vk_file_exists(VK_HDR_PATH) ? VK_LOCK_STATE_LOCKED : VK_LOCK_STATE_UNINIT;
             xSemaphoreGive(s_mutex);
-            return VK_STATUS_ERR_BAD_FORMAT;
+            return (ferr == ESP_ERR_INVALID_RESPONSE) ? VK_STATUS_ERR_BAD_FORMAT : VK_STATUS_ERR_STORAGE;
         }
+    } else if (hdr_changed) {
+        /* Different vault without FIDO metadata: drop orphaned prior vault PIN/passkeys */
+        vk_fido_store_reset();
+        vk_ctap2_invalidate_pin_token();
     }
 
     vk_free_import_buf();

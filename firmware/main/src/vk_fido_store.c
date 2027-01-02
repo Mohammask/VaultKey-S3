@@ -803,6 +803,24 @@ esp_err_t vk_fido_store_set_pin_max_retries(uint8_t max_retries)
     return err;
 }
 
+esp_err_t vk_fido_store_set_pin_max_retries_and_reset(uint8_t max_retries)
+{
+    if (max_retries < VK_FIDO_PIN_MIN_RETRIES || max_retries > VK_FIDO_PIN_MAX_RETRIES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    esp_err_t err = nvs_save_u8(VK_NVS_KEY_PIN_MAX_R, max_retries);
+    if (err == ESP_OK) {
+        s_pin_max_retries = max_retries;
+        err = nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, max_retries);
+        if (err == ESP_OK) {
+            s_pin_retries = max_retries;
+        }
+    }
+    xSemaphoreGive(s_mutex);
+    return err;
+}
+
 bool vk_fido_store_has_meta(void)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -1035,12 +1053,16 @@ esp_err_t vk_fido_store_recover_pin_with_vek(const uint8_t new_pin_hash16[16], c
     if (!s_meta_loaded) {
         load_meta_locked();
     }
+    bool prev_meta_loaded = s_meta_loaded;
+    vk_fido_meta_file_t prev_meta = s_meta;
+
     if (!s_fido_key_unlocked) {
         if (s_meta_loaded && s_meta.has_vek_wrap) {
             uint8_t tmp[VK_FIDO_KEY_LEN];
             esp_err_t uerr = unwrap_fido_with_vek_locked(vek, tmp);
             if (uerr != ESP_OK) {
                 vk_crypto_zeroize(tmp, sizeof(tmp));
+                vk_crypto_zeroize(&prev_meta, sizeof(prev_meta));
                 xSemaphoreGive(s_mutex);
                 return uerr;
             }
@@ -1052,6 +1074,7 @@ esp_err_t vk_fido_store_recover_pin_with_vek(const uint8_t new_pin_hash16[16], c
             memset(&s_meta, 0, sizeof(s_meta));
             s_fido_key_unlocked = true;
         } else {
+            vk_crypto_zeroize(&prev_meta, sizeof(prev_meta));
             xSemaphoreGive(s_mutex);
             return ESP_ERR_INVALID_STATE;
         }
@@ -1081,7 +1104,12 @@ esp_err_t vk_fido_store_recover_pin_with_vek(const uint8_t new_pin_hash16[16], c
         reset_idle_timer_locked();
         ESP_LOGI(TAG, "FIDO2 PIN recovered via master password (passkeys preserved, retries=%u)",
                  (unsigned)s_pin_retries);
+    } else {
+        s_meta = prev_meta;
+        s_meta_loaded = prev_meta_loaded;
+        fido_lock_locked();
     }
+    vk_crypto_zeroize(&prev_meta, sizeof(prev_meta));
     xSemaphoreGive(s_mutex);
     return err;
 }
