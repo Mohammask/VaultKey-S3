@@ -203,8 +203,13 @@ class DongleClient(
         lastTimeSyncedEpochSec = unixTimeSeconds
     }
 
-    suspend fun lock(timeoutMs: Long = DEFAULT_TIMEOUT_MS) {
-        sendCommandRaw(opcode = Opcode.CMD_LOCK, body = ByteArray(0), timeoutMs = timeoutMs)
+    suspend fun lock(timeoutMs: Long = DEFAULT_TIMEOUT_MS, closeSession: Boolean = false) {
+        val body = if (closeSession) {
+            """{"close_session":true}""".toByteArray(Charsets.UTF_8)
+        } else {
+            ByteArray(0)
+        }
+        sendCommandRaw(opcode = Opcode.CMD_LOCK, body = body, timeoutMs = timeoutMs)
     }
 
     suspend fun syncTime(unixTimeSeconds: Long = System.currentTimeMillis() / 1000L) {

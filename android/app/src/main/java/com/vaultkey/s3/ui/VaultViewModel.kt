@@ -1008,15 +1008,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _uiState.update { it.copy(errorBanner = null, statusBanner = null) }
-            runCatching { sessionManager.autoType(entryId, mode, requireTouch, winAltMode = winAlt) }
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(statusBanner = "Auto-Type done (${mode.label})")
+            try {
+                runCatching { sessionManager.autoType(entryId, mode, requireTouch, winAltMode = winAlt) }
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(statusBanner = "Auto-Type done (${mode.label})")
+                        }
                     }
+                    .onFailure { err ->
+                        _uiState.update { it.copy(errorBanner = formatProtocolError(err)) }
+                    }
+            } finally {
+                if (!isUiActive &&
+                    !awaitingSystemPicker &&
+                    !sessionState.value.waitingForBootTouch &&
+                    preferencesRepository.preferences.first().disconnectUsbInBackground
+                ) {
+                    sessionManager.disconnectUsbIfActiveForChromePasskeys()
                 }
-                .onFailure { err ->
-                    _uiState.update { it.copy(errorBanner = formatProtocolError(err)) }
-                }
+            }
         }
     }
 

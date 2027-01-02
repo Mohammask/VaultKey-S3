@@ -64,9 +64,26 @@ class UsbDisconnectLifecycleTest {
         manager.disconnect()
 
         assertEquals(listOf(Opcode.CMD_LIST_ENTRIES, Opcode.CMD_LOCK), transport.requests.map { it.first })
+        assertEquals("""{"close_session":true}""", transport.requestJson(1))
         assertEquals(listOf("lock_sent"), events)
         assertEquals(ConnectionState.Disconnected, transport.connectionState.value)
         assertFalse(manager.session.value.isConnected)
+        assertEquals(LockState.LOCKED, manager.session.value.lockState)
+    }
+
+    @Test
+    fun inAppLockOmitsCloseSessionFlag() = runBlocking {
+        val transport = ScriptedDongleTransport(TransportType.USB_OTG)
+        transport.reply(StatusCode.OK, """{"entries":[]}""")
+        transport.reply(StatusCode.OK)
+        manager.connectWithTransport(transport)
+        assertTrue(manager.session.value.isUnlocked)
+
+        manager.lock()
+
+        assertEquals(listOf(Opcode.CMD_LIST_ENTRIES, Opcode.CMD_LOCK), transport.requests.map { it.first })
+        assertEquals("", transport.requestJson(1))
+        assertTrue(manager.session.value.isConnected)
         assertEquals(LockState.LOCKED, manager.session.value.lockState)
     }
 
@@ -179,5 +196,55 @@ class UsbDisconnectLifecycleTest {
             listOf(Opcode.CMD_LIST_ENTRIES, Opcode.CMD_AUTO_TYPE, Opcode.CMD_LOCK),
             transport.requests.map { it.first }
         )
+        assertEquals("""{"close_session":true}""", transport.requestJson(2))
+    }
+
+    @Test
+    fun backgroundAutoTypeDisconnectsUsbAfterBootTouchCompletes() = runBlocking {
+        val viewModel = VaultViewModel(app)
+        prefs.setDisconnectUsbInBackground(true)
+
+        val transport = ScriptedDongleTransport(TransportType.USB_OTG)
+        val autoTypeSent = CompletableDeferred<Unit>()
+        transport.onRequest = { op, _ ->
+            if (op == Opcode.CMD_AUTO_TYPE) autoTypeSent.complete(Unit)
+        }
+        transport.reply(StatusCode.OK, """{"entries":[]}""")
+        manager.connectWithTransport(transport)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        viewModel.triggerAutoType(entryId = 1, mode = AutoTypeMode.USER_PASS_ENTER, requireTouch = true)
+        withTimeout(2_000L) {
+            while (!manager.session.value.waitingForBootTouch) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(15L)
+            }
+        }
+        withTimeout(2_000L) { autoTypeSent.await() }
+
+        // Background while waiting for BOOT touch: must stay connected
+        viewModel.setUiActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        delay(150L)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("USB should remain connected during BOOT touch", manager.session.value.isConnected)
+
+        // Completing auto-type in background must send CMD_LOCK(close_session=true) and disconnect
+        transport.reply(StatusCode.OK)
+        transport.emitReply(Opcode.CMD_AUTO_TYPE, StatusCode.OK, "{}")
+        withTimeout(5_000L) {
+            while (manager.session.value.isConnected) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(20L)
+            }
+        }
+
+        assertEquals(ConnectionState.Disconnected, transport.connectionState.value)
+        assertEquals(LockState.LOCKED, manager.session.value.lockState)
+        assertEquals(
+            listOf(Opcode.CMD_LIST_ENTRIES, Opcode.CMD_AUTO_TYPE, Opcode.CMD_LOCK),
+            transport.requests.map { it.first }
+        )
+        assertEquals("""{"close_session":true}""", transport.requestJson(2))
     }
 }

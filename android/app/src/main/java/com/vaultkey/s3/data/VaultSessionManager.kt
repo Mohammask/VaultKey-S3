@@ -191,7 +191,7 @@ class VaultSessionManager(
         if (previous != null && wasUnlockedUsb) {
             runCatching {
                 withTimeoutOrNull(USB_LOCK_ON_DISCONNECT_TIMEOUT_MS) {
-                    previous.lock(timeoutMs = USB_LOCK_ON_DISCONNECT_TIMEOUT_MS)
+                    previous.lock(timeoutMs = USB_LOCK_ON_DISCONNECT_TIMEOUT_MS, closeSession = true)
                 }
             }
         }

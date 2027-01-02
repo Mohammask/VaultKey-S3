@@ -488,9 +488,14 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
     }
 
     case VK_CMD_LOCK: {
+        bool close_session = cJSON_IsTrue(cJSON_GetObjectItem(req, "close_session"));
         vk_status_t st = vk_storage_lock_for(transport);
         vk_refresh_led();
         vk_send_json_rsp(transport, true, opcode, st, "{}");
+        if (close_session && st == VK_STATUS_OK) {
+            vk_session_reset(transport);
+            vk_refresh_led();
+        }
         break;
     }
 
