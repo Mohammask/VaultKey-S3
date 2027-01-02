@@ -495,6 +495,7 @@ fun VaultKeyApp(
                                     onOpenAutofillSettings = { openAndroidAutofillSettings() },
                                     onSetAutoLockMinutes = { viewModel.setAutoLockMinutes(it) },
                                     onSetRequireTouchDefault = { viewModel.setRequireTouchForAutoType(it) },
+                                    onSetDisconnectUsbInBackground = { viewModel.setDisconnectUsbInBackground(it) },
                                     onSetWinAltAutoType = { viewModel.setWinAltAutoType(it) },
                                     onOpenChangePasswordSheet = { viewModel.openChangePasswordSheet() },
                                     onOpenFidoPinSheet = { viewModel.openFidoPinSheet() },

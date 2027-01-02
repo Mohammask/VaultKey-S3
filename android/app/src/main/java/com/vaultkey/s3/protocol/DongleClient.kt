@@ -203,8 +203,8 @@ class DongleClient(
         lastTimeSyncedEpochSec = unixTimeSeconds
     }
 
-    suspend fun lock() {
-        sendCommandRaw(opcode = Opcode.CMD_LOCK, body = ByteArray(0))
+    suspend fun lock(timeoutMs: Long = DEFAULT_TIMEOUT_MS) {
+        sendCommandRaw(opcode = Opcode.CMD_LOCK, body = ByteArray(0), timeoutMs = timeoutMs)
     }
 
     suspend fun syncTime(unixTimeSeconds: Long = System.currentTimeMillis() / 1000L) {

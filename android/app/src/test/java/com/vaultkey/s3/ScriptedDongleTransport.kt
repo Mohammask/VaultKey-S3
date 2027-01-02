@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * requests and answers with queued replies. CMD_HELLO and CMD_TIME_SYNC are answered here and never recorded or queued.
  * With no reply queued it stays silent, so the client times out.
  */
-class ScriptedDongleTransport : DongleTransport {
+class ScriptedDongleTransport(
+    override val transportType: TransportType = TransportType.DEBUG_MOCK
+) : DongleTransport {
     /** Decrypted requests in order: opcode and body. */
     val requests = mutableListOf<Pair<Opcode, ByteArray>>()
     private val replies = ArrayDeque<Pair<StatusCode, ByteArray>>()
@@ -29,7 +31,6 @@ class ScriptedDongleTransport : DongleTransport {
     /** Feature bytes at the end of RSP_HELLO; empty = older firmware. */
     var helloFeatures: ByteArray = byteArrayOf(1, 0, 0, 0)
 
-    override val transportType = TransportType.DEBUG_MOCK
     override val connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     override val incomingFrames = MutableSharedFlow<ProtocolFrame>(extraBufferCapacity = 16)
 

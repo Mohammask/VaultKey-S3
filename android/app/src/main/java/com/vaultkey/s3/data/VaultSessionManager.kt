@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 data class VaultSessionSnapshot(
@@ -182,7 +183,18 @@ class VaultSessionManager(
         connectionObserverJob = null
 
         val previous = activeClient
+        val wasUnlockedUsb = _session.value.isUnlocked &&
+            _session.value.transportType == TransportType.USB_OTG
         activeClient = null
+        // Closing Android UsbDeviceConnection does not emit TINYUSB_EVENT_DETACHED on ESP32-S3,
+        // so send a bounded best-effort CMD_LOCK before releasing the USB interface.
+        if (previous != null && wasUnlockedUsb) {
+            runCatching {
+                withTimeoutOrNull(USB_LOCK_ON_DISCONNECT_TIMEOUT_MS) {
+                    previous.lock(timeoutMs = USB_LOCK_ON_DISCONNECT_TIMEOUT_MS)
+                }
+            }
+        }
         runCatching { previous?.disconnect() }
 
         clearVolatileSecrets()
@@ -504,5 +516,9 @@ class VaultSessionManager(
 
     private fun requireClient(): DongleClient {
         return activeClient ?: throw IllegalStateException("No VaultKey-S3 dongle is currently connected")
+    }
+
+    companion object {
+        internal const val USB_LOCK_ON_DISCONNECT_TIMEOUT_MS = 500L
     }
 }

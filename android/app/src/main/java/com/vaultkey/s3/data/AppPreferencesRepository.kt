@@ -184,6 +184,7 @@ object VaultOrganization {
 data class AppPreferences(
     val autoLockMinutes: Int = 5,
     val requireTouchForAutoType: Boolean = false,
+    val disconnectUsbInBackground: Boolean = false,
     val winAltAutoType: Boolean = false,
     val biometricEnabled: Boolean = false,
     val biometricWrappedSecret: BiometricKeyStoreManager.WrappedSecret? = null,
@@ -230,6 +231,7 @@ class AppPreferencesRepository(private val context: Context) {
         AppPreferences(
             autoLockMinutes = prefs[KEY_AUTO_LOCK_MINUTES] ?: 5,
             requireTouchForAutoType = prefs[KEY_REQUIRE_TOUCH] ?: false,
+            disconnectUsbInBackground = prefs[KEY_DISCONNECT_USB_IN_BG] ?: false,
             winAltAutoType = prefs[KEY_WIN_ALT_AUTOTYPE] ?: false,
             biometricEnabled = (prefs[KEY_BIOMETRIC_ENABLED] ?: false) && wrapped != null,
             biometricWrappedSecret = wrapped,
@@ -246,6 +248,10 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setRequireTouchForAutoType(requireTouch: Boolean) {
         dataStore.edit { it[KEY_REQUIRE_TOUCH] = requireTouch }
+    }
+
+    suspend fun setDisconnectUsbInBackground(enabled: Boolean) {
+        dataStore.edit { it[KEY_DISCONNECT_USB_IN_BG] = enabled }
     }
 
     suspend fun setWinAltAutoType(enabled: Boolean) {
@@ -400,6 +406,7 @@ class AppPreferencesRepository(private val context: Context) {
     companion object {
         private val KEY_AUTO_LOCK_MINUTES = intPreferencesKey("auto_lock_minutes")
         private val KEY_REQUIRE_TOUCH = booleanPreferencesKey("require_touch_auto_type")
+        private val KEY_DISCONNECT_USB_IN_BG = booleanPreferencesKey("disconnect_usb_in_bg")
         private val KEY_WIN_ALT_AUTOTYPE = booleanPreferencesKey("win_alt_auto_type")
         private val KEY_BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_quick_unlock_enabled")
         private val KEY_BIOMETRIC_CIPHERTEXT = stringPreferencesKey("biometric_wrapped_ct")

@@ -74,6 +74,7 @@ fun SettingsBackupScreen(
     onOpenAutofillSettings: () -> Unit,
     onSetAutoLockMinutes: (Int) -> Unit,
     onSetRequireTouchDefault: (Boolean) -> Unit,
+    onSetDisconnectUsbInBackground: (Boolean) -> Unit,
     onSetWinAltAutoType: (Boolean) -> Unit,
     onOpenChangePasswordSheet: () -> Unit,
     onOpenFidoPinSheet: () -> Unit,
@@ -379,6 +380,36 @@ fun SettingsBackupScreen(
                             checked = preferences.requireTouchForAutoType,
                             onCheckedChange = onSetRequireTouchDefault,
                             modifier = Modifier.testTag("settings_require_touch_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Disconnect USB-OTG in background",
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Release USB when leaving the app if Chrome passkeys conflict",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Switch(
+                            checked = preferences.disconnectUsbInBackground,
+                            onCheckedChange = onSetDisconnectUsbInBackground,
+                            modifier = Modifier.testTag("settings_disconnect_usb_bg_switch")
                         )
                     }
 

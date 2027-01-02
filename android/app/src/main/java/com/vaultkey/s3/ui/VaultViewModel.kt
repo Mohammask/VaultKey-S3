@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -305,10 +306,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (!active) {
             cardTotpLoopJob?.cancel()
             cardTotpLoopJob = null
-            // Release USB-OTG cleanly when switching to background so Chrome/GmsCore get uncontested FIDO2 access
-            if (!awaitingSystemPicker) {
+            // Keep USB-OTG alive in background by default; release only when the user opts in
+            // and neither a system file picker nor a BOOT touch confirmation is in progress.
+            if (!awaitingSystemPicker && !sessionState.value.waitingForBootTouch) {
                 viewModelScope.launch {
-                    sessionManager.disconnectUsbIfActiveForChromePasskeys()
+                    if (preferencesRepository.preferences.first().disconnectUsbInBackground &&
+                        !awaitingSystemPicker &&
+                        !sessionState.value.waitingForBootTouch
+                    ) {
+                        sessionManager.disconnectUsbIfActiveForChromePasskeys()
+                    }
                 }
             }
         } else {
@@ -1513,6 +1520,12 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun setRequireTouchForAutoType(requireTouch: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setRequireTouchForAutoType(requireTouch)
+        }
+    }
+
+    fun setDisconnectUsbInBackground(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDisconnectUsbInBackground(enabled)
         }
     }
 
