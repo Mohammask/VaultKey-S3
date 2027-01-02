@@ -1445,12 +1445,29 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearPendingExport() {
+    fun clearPendingExport(cancelledByUser: Boolean = false) {
         var previous: ByteArray? = null
         _uiState.update { state ->
             previous = state.pendingExportBytes
-            if (state.pendingExportBytes != null) {
-                state.copy(pendingExportBytes = null)
+            val isStaleExportPrompt = !state.backupState.inProgress &&
+                !state.backupState.isImport &&
+                state.backupState.statusText?.contains("Choose destination file") == true
+            val nextBackupState = when {
+                cancelledByUser -> BackupTransferState(
+                    inProgress = false,
+                    isImport = false,
+                    progress = 0f,
+                    statusText = "Export cancelled",
+                    lastVerifiedSha256 = null
+                )
+                isStaleExportPrompt -> BackupTransferState(inProgress = false)
+                else -> state.backupState
+            }
+            if (state.pendingExportBytes != null || nextBackupState != state.backupState) {
+                state.copy(
+                    pendingExportBytes = null,
+                    backupState = nextBackupState
+                )
             } else {
                 state
             }

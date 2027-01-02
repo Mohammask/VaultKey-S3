@@ -223,11 +223,15 @@ class AutofillAndExportHardeningTest {
             return buffered!!
         }
 
-        // 1. Cleared & zeroized on SAF cancel
+        // 1. Cleared & zeroized on SAF cancel (including stale "Choose destination file" status and SHA-256)
         val cancelledBuf = stageExport()
         assertTrue(cancelledBuf.any { it != 0.toByte() })
-        viewModel.clearPendingExport()
+        assertEquals(sha, viewModel.uiState.value.backupState.lastVerifiedSha256)
+        assertTrue(viewModel.uiState.value.backupState.statusText?.contains("Choose destination file") == true)
+        viewModel.clearPendingExport(cancelledByUser = true)
         assertNull(viewModel.uiState.value.pendingExportBytes)
+        assertEquals("Export cancelled", viewModel.uiState.value.backupState.statusText)
+        assertNull(viewModel.uiState.value.backupState.lastVerifiedSha256)
         assertTrue(cancelledBuf.all { it == 0.toByte() })
 
         // 2. Cleared & zeroized on vault lock
@@ -239,6 +243,8 @@ class AutofillAndExportHardeningTest {
                 delay(15L)
             }
         }
+        assertNull(viewModel.uiState.value.backupState.statusText)
+        assertNull(viewModel.uiState.value.backupState.lastVerifiedSha256)
         assertTrue(lockedBuf.all { it == 0.toByte() })
 
         // 3. Cleared & zeroized on disconnect
@@ -251,6 +257,8 @@ class AutofillAndExportHardeningTest {
             }
         }
         assertNull(viewModel.uiState.value.pendingExportBytes)
+        assertNull(viewModel.uiState.value.backupState.statusText)
+        assertNull(viewModel.uiState.value.backupState.lastVerifiedSha256)
         assertTrue(disconnectedBuf.all { it == 0.toByte() })
     }
 }

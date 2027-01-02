@@ -1,5 +1,6 @@
 package com.vaultkey.s3.ui
 
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -120,7 +121,7 @@ fun VaultKeyApp(
         if (uri != null) {
             viewModel.writePendingExportToUri(uri)
         } else {
-            viewModel.clearPendingExport()
+            viewModel.clearPendingExport(cancelledByUser = true)
         }
     }
 
@@ -169,13 +170,30 @@ fun VaultKeyApp(
         )
     }
 
-    fun openAndroidAutofillSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                data = Uri.parse("package:${context.packageName}")
-            }
-            runCatching { context.startActivity(intent) }.onFailure {
-                runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    fun openAndroidAutofillSettings(isAlreadyEnabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val candidates = if (isAlreadyEnabled) {
+            // Android treats ACTION_REQUEST_SET_AUTOFILL_SERVICE with our own package as a silent
+            // no-op when already active, so open the system Autofill picker/settings directly.
+            listOf(
+                Intent().setComponent(
+                    ComponentName("com.android.settings", "com.android.settings.Settings\$AutofillPickerActivity")
+                ),
+                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
+        } else {
+            listOf(
+                Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                },
+                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
+        }
+        for (intent in candidates) {
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                return
             }
         }
     }
@@ -494,7 +512,7 @@ fun VaultKeyApp(
                                         viewModel.markLaunchingSystemPicker()
                                         importDocumentLauncher.launch(arrayOf("*/*"))
                                     },
-                                    onOpenAutofillSettings = { openAndroidAutofillSettings() },
+                                    onOpenAutofillSettings = { openAndroidAutofillSettings(uiState.isAutofillServiceEnabled) },
                                     onSetAutoLockMinutes = { viewModel.setAutoLockMinutes(it) },
                                     onSetRequireTouchDefault = { viewModel.setRequireTouchForAutoType(it) },
                                     onSetDisconnectUsbInBackground = { viewModel.setDisconnectUsbInBackground(it) },
