@@ -918,9 +918,16 @@ esp_err_t vk_fido_store_verify_pin_and_unlock_ex(const uint8_t pin_hash16[16], c
     }
 
     /* Persist decremented retry counter BEFORE checking PIN (brute-force power-cut safety) */
-    uint8_t next_retries = (uint8_t)(s_pin_retries - 1);
+    uint8_t prev_retries = s_pin_retries;
+    uint8_t next_retries = (uint8_t)(prev_retries - 1);
     s_pin_retries = next_retries;
-    nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    esp_err_t save_err = nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    if (save_err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to persist FIDO2 PIN retry decrement: %s", esp_err_to_name(save_err));
+        s_pin_retries = prev_retries;
+        xSemaphoreGive(s_mutex);
+        return ESP_FAIL;
+    }
 
     uint8_t candidate[VK_FIDO_KEY_LEN];
     esp_err_t err = unwrap_fido_with_pin_locked(pin_hash16, candidate, progress_cb, progress_ctx);
@@ -975,9 +982,17 @@ esp_err_t vk_fido_store_change_pin_ex(const uint8_t old_pin_hash16[16], const ui
         return ESP_ERR_NOT_ALLOWED;
     }
 
-    uint8_t next_retries = (uint8_t)(s_pin_retries - 1);
+    /* Persist decremented retry counter BEFORE checking old PIN (brute-force power-cut safety) */
+    uint8_t prev_retries = s_pin_retries;
+    uint8_t next_retries = (uint8_t)(prev_retries - 1);
     s_pin_retries = next_retries;
-    nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    esp_err_t save_err = nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
+    if (save_err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to persist FIDO2 PIN retry decrement: %s", esp_err_to_name(save_err));
+        s_pin_retries = prev_retries;
+        xSemaphoreGive(s_mutex);
+        return ESP_FAIL;
+    }
 
     uint8_t candidate[VK_FIDO_KEY_LEN];
     esp_err_t err = unwrap_fido_with_pin_locked(old_pin_hash16, candidate, progress_cb, progress_ctx);
@@ -991,6 +1006,7 @@ esp_err_t vk_fido_store_change_pin_ex(const uint8_t old_pin_hash16[16], const ui
     vk_crypto_zeroize(candidate, sizeof(candidate));
     s_fido_key_unlocked = true;
 
+    vk_fido_meta_file_t prev_meta = s_meta;
     err = wrap_fido_with_pin_locked(new_pin_hash16, progress_cb, progress_ctx);
     if (err == ESP_OK && opt_vek && !s_meta.has_vek_wrap) {
         wrap_fido_with_vek_locked(opt_vek);
@@ -1002,7 +1018,11 @@ esp_err_t vk_fido_store_change_pin_ex(const uint8_t old_pin_hash16[16], const ui
         s_pin_retries = s_pin_max_retries;
         nvs_save_u8(VK_NVS_KEY_PIN_RETRIES, s_pin_retries);
         reset_idle_timer_locked();
+    } else {
+        s_meta = prev_meta;
+        fido_lock_locked();
     }
+    vk_crypto_zeroize(&prev_meta, sizeof(prev_meta));
     xSemaphoreGive(s_mutex);
     return err;
 }

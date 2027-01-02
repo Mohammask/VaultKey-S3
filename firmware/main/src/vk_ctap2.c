@@ -761,10 +761,12 @@ static size_t handle_client_pin(const uint8_t *params, size_t params_len,
             vk_crypto_zeroize(shared, sizeof(shared));
             if (verr == ESP_ERR_NOT_ALLOWED) {
                 out_len = status_only(rsp, CTAP2_ERR_PIN_BLOCKED);
-            } else {
+            } else if (verr == ESP_ERR_INVALID_RESPONSE) {
                 uint8_t fails = ctap2_inc_consec_fails();
                 regen_ka_keypair();
                 out_len = status_only(rsp, (fails >= 3) ? CTAP2_ERR_PIN_AUTH_BLOCKED : CTAP2_ERR_PIN_INVALID);
+            } else {
+                out_len = status_only(rsp, CTAP2_ERR_PROCESSING);
             }
             break;
         }
