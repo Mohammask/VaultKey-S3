@@ -111,6 +111,7 @@ VaultKey-S3/
 ├── firmware/       # ESP-IDF v6.1.1 firmware (NimBLE, TinyUSB composite, CTAP2, LittleFS)
 ├── android/        # Kotlin + Jetpack Compose Material 3 app (com.vaultkey.s3)
 ├── docs/           # Web flasher, merged firmware, logo assets, screenshots
+├── hardware/       # 3D-printable cases
 ├── PROTOCOL.md     # Wire protocol specification (v1.2.4)
 ├── SECURITY.md     # Security architecture, threat model & disclosure policy
 └── LICENSE         # GNU General Public License v3.0
