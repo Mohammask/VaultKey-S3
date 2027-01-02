@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -1567,17 +1568,37 @@ private fun EntryDetailSheetContent(
                     Text("Type Full Login", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
 
-                FilledTonalButton(
-                    onClick = { onTriggerAutoType(detail.id, AutoTypeMode.PASS_ONLY, requireTouch) },
-                    enabled = !waitingForBootTouch,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("autotype_pass_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Type Password", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    FilledTonalButton(
+                        onClick = { onTriggerAutoType(detail.id, AutoTypeMode.USER_ONLY, requireTouch) },
+                        enabled = !waitingForBootTouch && detail.user.isNotBlank(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("autotype_user_button")
+                    ) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Type User", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    FilledTonalButton(
+                        onClick = { onTriggerAutoType(detail.id, AutoTypeMode.PASS_ONLY, requireTouch) },
+                        enabled = !waitingForBootTouch,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("autotype_pass_button")
+                    ) {
+                        Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Type Pass", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
 
                 if (detail.hasTotp) {

@@ -506,6 +506,24 @@ class VaultKeyProtocolTest {
     }
 
     @Test
+    fun autoTypeUserOnlyModeEncodesAndRoundTrips() {
+        assertEquals("user_only", AutoTypeMode.USER_ONLY.wireValue)
+        assertEquals("Username Only", AutoTypeMode.USER_ONLY.label)
+
+        val req = AutoTypeRequest(
+            id = 12,
+            mode = AutoTypeMode.USER_ONLY.wireValue,
+            requireTouch = true,
+            winAltMode = true
+        )
+        val json = ProtocolJson.toJsonBytes(req).toString(Charsets.UTF_8)
+        assertTrue("Expected mode user_only, got $json", json.contains("\"mode\":\"user_only\""))
+        assertTrue("Expected require_touch:true, got $json", json.contains("\"require_touch\":true"))
+        assertTrue("Expected win_alt_mode:true, got $json", json.contains("\"win_alt_mode\":true"))
+        assertEquals(req, ProtocolJson.fromJsonBytes<AutoTypeRequest>(json.toByteArray(Charsets.UTF_8)))
+    }
+
+    @Test
     fun encryptedTagPinnedRoundTripAndLegacyDefaultsWork() = runBlocking {
         // 1. Legacy JSON omitting tag and pinned must deserialize cleanly with defaults
         val legacyJson = """[{"id":1,"title":"Legacy","user":"u@x.com","domain":"x.com","pkg":"","has_totp":false}]"""

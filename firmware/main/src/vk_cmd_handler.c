@@ -720,9 +720,10 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
         bool win_alt_mode = cJSON_IsBool(jwin_alt) ? cJSON_IsTrue(jwin_alt) : false;
 
         bool mode_user_pass = (strcmp(mode, "user_pass_enter") == 0);
+        bool mode_user_only = (strcmp(mode, "user_only") == 0);
         bool mode_pass_only = (strcmp(mode, "pass_only") == 0);
         bool mode_totp_only = (strcmp(mode, "totp_only") == 0);
-        if (!mode_user_pass && !mode_pass_only && !mode_totp_only) {
+        if (!mode_user_pass && !mode_user_only && !mode_pass_only && !mode_totp_only) {
             vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_BAD_FORMAT, NULL);
             break;
         }
@@ -779,6 +780,8 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
                         && vk_hid_keyboard_press_special(VK_HID_KEY_TAB)
                         && vk_hid_keyboard_type_ascii_mode(pass, win_alt_mode)
                         && vk_hid_keyboard_press_special(VK_HID_KEY_ENTER);
+            } else if (mode_user_only) {
+                typed_ok = vk_hid_keyboard_type_ascii_mode(user, win_alt_mode);
             } else if (mode_pass_only) {
                 typed_ok = vk_hid_keyboard_type_ascii_mode(pass, win_alt_mode);
             } else {

@@ -114,6 +114,7 @@ enum class LockState(val wireValue: Int) {
 
 enum class AutoTypeMode(val wireValue: String, val label: String) {
     USER_PASS_ENTER("user_pass_enter", "User + Tab + Pass + Enter"),
+    USER_ONLY("user_only", "Username Only"),
     PASS_ONLY("pass_only", "Password Only"),
     TOTP_ONLY("totp_only", "2FA Code Only")
 }
