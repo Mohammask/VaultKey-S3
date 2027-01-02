@@ -57,6 +57,8 @@
 - The pre-built web flasher binary targets **Quad PSRAM** (`4 MB+ Flash`). Boards with **Octal PSRAM** (e.g., `N16R8`) or different LED GPIOs should adjust `menuconfig` and build from source. A ready-made config for the **Seeed Studio XIAO ESP32-S3** is described in [firmware/README.md](firmware/README.md#seeed-studio-xiao-esp32-s3), and one for the **ESP32-S3 DevKitC / YD-ESP32-S3 N16R8** in [firmware/README.md](firmware/README.md#esp32-s3-devkitc--yd-esp32-s3-n16r8).
 - **USB-C data cable** (plus a USB-C OTG adapter/cable when connecting directly to Android).
 
+An ESP32-C3 SuperMini community port is maintained separately by [chinderdelis](https://github.com/chinderdelis) in [VaultKey-ESP](https://github.com/chinderdelis/VaultKey-ESP).
+
 ## Quick Start
 
 1. **Flash firmware:** Open the [**1-Click Web Flasher**](https://mohammask.github.io/VaultKey-S3/), hold `BOOT` (`GPIO 0`), plug in your ESP32-S3 board, and click **Install VaultKey-S3**. When updating an existing dongle, leave **Erase device** unchecked to preserve `nvs` and `vault` data (export a `.vkbk` backup first as good practice). For fresh/blank boards, the merged binary can be flashed manually at `0x0`; to update an existing board via `esptool`, flash only the app binary at `0x10000`.
