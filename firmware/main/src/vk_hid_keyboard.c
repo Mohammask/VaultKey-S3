@@ -263,11 +263,8 @@ bool vk_hid_keyboard_type_ascii_mode(const char *str, bool win_alt_mode)
 
     for (size_t i = 0; str[i] != '\0'; i++) {
         unsigned char c = (unsigned char)str[i];
-        if (c == '\t') {
-            if (!send_key(0, VK_HID_KEY_TAB)) return false;
-        } else if (c == '\n' || c == '\r') {
-            if (!send_key(0, VK_HID_KEY_ENTER)) return false;
-        } else if (c >= 0x20 && c <= 0x7E) {
+        /* Skip control characters (\t, \r, \n, etc.); Tab/Enter are sent explicitly by caller */
+        if (c >= 0x20 && c <= 0x7E) {
             if (win_alt_mode) {
                 if (!send_alt_numpad_ascii(c)) return false;
             } else {

@@ -59,22 +59,53 @@ static QueueHandle_t s_rx_queue = NULL;
 /* Cap BOOT wait at 10 s so CMD_INIT_VAULT / CMD_IMPORT_CHUNK stay inside the client 15 s timeout */
 #define VK_PRESENCE_TIMEOUT_CAP_MS  10000u
 
-static bool vk_wait_for_presence(vk_transport_id_t transport, uint32_t gen)
+typedef struct {
+    vk_transport_id_t transport;
+    uint32_t gen;
+    volatile bool *cancel;
+} vk_presence_ctx_t;
+
+static void vk_presence_check_unlocked(void *arg)
+{
+    vk_presence_ctx_t *ctx = (vk_presence_ctx_t *)arg;
+    if (s_conn_gen[ctx->transport] != ctx->gen ||
+        !vk_storage_is_unlocked_for(ctx->transport)) {
+        *ctx->cancel = true;
+    }
+}
+
+static bool vk_wait_for_presence_ex(vk_transport_id_t transport, uint32_t gen, bool require_unlocked)
 {
     uint32_t wait_ms = (VK_TOUCH_TIMEOUT_MS < VK_PRESENCE_TIMEOUT_CAP_MS)
                        ? VK_TOUCH_TIMEOUT_MS
                        : VK_PRESENCE_TIMEOUT_CAP_MS;
     s_touch_cancel[transport] = false;
     atomic_thread_fence(memory_order_seq_cst);
-    if (s_conn_gen[transport] != gen) {
+    if (s_conn_gen[transport] != gen ||
+        (require_unlocked && !vk_storage_is_unlocked_for(transport))) {
         return false;
     }
-    bool touched = vk_ux_wait_for_touch_cancellable(wait_ms, false, &s_touch_cancel[transport], NULL, NULL);
+    vk_presence_ctx_t ctx = {
+        .transport = transport,
+        .gen = gen,
+        .cancel = &s_touch_cancel[transport],
+    };
+    bool touched = vk_ux_wait_for_touch_cancellable(
+        wait_ms, false, &s_touch_cancel[transport],
+        require_unlocked ? vk_presence_check_unlocked : NULL,
+        require_unlocked ? &ctx : NULL
+    );
     atomic_thread_fence(memory_order_seq_cst);
-    if (s_conn_gen[transport] != gen) {
+    if (s_conn_gen[transport] != gen ||
+        (require_unlocked && !vk_storage_is_unlocked_for(transport))) {
         return false;
     }
     return touched;
+}
+
+static bool vk_wait_for_presence(vk_transport_id_t transport, uint32_t gen)
+{
+    return vk_wait_for_presence_ex(transport, gen, false);
 }
 
 /* PSRAM-backed scratch buffers used exclusively by the single vk_cmd_task */
@@ -728,48 +759,71 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
             break;
         }
 
-        char user[VK_MAX_USER_LEN] = {0};
-        char pass[VK_MAX_PASS_LEN] = {0};
         bool has_totp = false;
-        vk_status_t st = vk_storage_get_autotype_strings(transport, entry_id, user, sizeof(user), pass, sizeof(pass), &has_totp);
+        vk_status_t st = vk_storage_get_autotype_strings(transport, entry_id, NULL, 0, NULL, 0, &has_totp);
         if (st != VK_STATUS_OK) {
-            vk_crypto_zeroize(user, sizeof(user));
-            vk_crypto_zeroize(pass, sizeof(pass));
             vk_send_json_rsp(transport, true, opcode, st, NULL);
             break;
         }
 
         if (mode_totp_only) {
             if (!has_totp) {
-                vk_crypto_zeroize(user, sizeof(user));
-                vk_crypto_zeroize(pass, sizeof(pass));
                 vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_NOT_FOUND, NULL);
                 break;
             }
             if (!vk_totp_is_time_synced()) {
-                vk_crypto_zeroize(user, sizeof(user));
-                vk_crypto_zeroize(pass, sizeof(pass));
                 vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_NO_TIME, NULL);
                 break;
             }
         }
 
         if (!vk_hid_keyboard_is_ready()) {
-            vk_crypto_zeroize(user, sizeof(user));
-            vk_crypto_zeroize(pass, sizeof(pass));
             vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_STORAGE, NULL);
             break;
         }
 
+        uint32_t gen = s_conn_gen[transport];
         if (require_touch) {
-            bool touched = vk_ux_wait_for_touch(VK_TOUCH_TIMEOUT_MS);
+            bool touched = vk_wait_for_presence_ex(transport, gen, true);
             vk_refresh_led();
+            if (s_conn_gen[transport] != gen) {
+                break;
+            }
+            if (!vk_storage_is_unlocked_for(transport)) {
+                vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
+                break;
+            }
             if (!touched) {
-                vk_crypto_zeroize(user, sizeof(user));
-                vk_crypto_zeroize(pass, sizeof(pass));
                 vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_TOUCH_TMO, NULL);
                 break;
             }
+        }
+
+        if (s_conn_gen[transport] != gen) {
+            break;
+        }
+        if (!vk_storage_is_unlocked_for(transport)) {
+            vk_send_json_rsp(transport, true, opcode, VK_STATUS_ERR_LOCKED, NULL);
+            break;
+        }
+
+        char user[VK_MAX_USER_LEN] = {0};
+        char pass[VK_MAX_PASS_LEN] = {0};
+        char code[12] = {0};
+        if (mode_totp_only) {
+            uint32_t rem = 0;
+            st = vk_storage_get_totp_code(transport, entry_id, code, sizeof(code), &rem);
+        } else {
+            st = vk_storage_get_autotype_strings(transport, entry_id, user, sizeof(user), pass, sizeof(pass), NULL);
+        }
+        if (st != VK_STATUS_OK || s_conn_gen[transport] != gen) {
+            vk_crypto_zeroize(user, sizeof(user));
+            vk_crypto_zeroize(pass, sizeof(pass));
+            vk_crypto_zeroize(code, sizeof(code));
+            if (s_conn_gen[transport] == gen) {
+                vk_send_json_rsp(transport, true, opcode, st, NULL);
+            }
+            break;
         }
 
         bool typed_ok = false;
@@ -785,19 +839,14 @@ static void vk_dispatch_command(vk_transport_id_t transport, bool was_encrypted,
             } else if (mode_pass_only) {
                 typed_ok = vk_hid_keyboard_type_ascii_mode(pass, win_alt_mode);
             } else {
-                char code[12] = {0};
-                uint32_t rem = 0;
-                st = vk_storage_get_totp_code(transport, entry_id, code, sizeof(code), &rem);
-                if (st == VK_STATUS_OK) {
-                    typed_ok = vk_hid_keyboard_type_ascii_mode(code, win_alt_mode);
-                }
-                vk_crypto_zeroize(code, sizeof(code));
+                typed_ok = vk_hid_keyboard_type_ascii_mode(code, win_alt_mode);
             }
             vk_hid_keyboard_end_typing(toggled_numlock);
         }
 
         vk_crypto_zeroize(user, sizeof(user));
         vk_crypto_zeroize(pass, sizeof(pass));
+        vk_crypto_zeroize(code, sizeof(code));
         vk_storage_touch_activity();
         vk_send_json_rsp(transport, true, opcode, typed_ok ? VK_STATUS_OK : VK_STATUS_ERR_STORAGE, "{}");
         break;
