@@ -1,6 +1,5 @@
 package com.vaultkey.s3.ui
 
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -172,25 +171,16 @@ fun VaultKeyApp(
 
     fun openAndroidAutofillSettings(isAlreadyEnabled: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val candidates = if (isAlreadyEnabled) {
-            // Android treats ACTION_REQUEST_SET_AUTOFILL_SERVICE with our own package as a silent
-            // no-op when already active, so open the system Autofill picker/settings directly.
-            listOf(
-                Intent().setComponent(
-                    ComponentName("com.android.settings", "com.android.settings.Settings\$AutofillPickerActivity")
-                ),
-                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
-                Intent(Settings.ACTION_SETTINGS)
-            )
-        } else {
-            listOf(
-                Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                },
-                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
-                Intent(Settings.ACTION_SETTINGS)
-            )
-        }
+        // AOSP AutofillPickerTrampolineActivity returns RESULT_OK immediately when the package URI
+        // matches the currently active autofill service. Passing package:com.android.settings
+        // opens the real native Autofill service picker instead of no-oping.
+        val targetPackage = if (isAlreadyEnabled) "com.android.settings" else context.packageName
+        val candidates = listOf(
+            Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                data = Uri.parse("package:$targetPackage")
+            },
+            Intent(Settings.ACTION_SETTINGS)
+        )
         for (intent in candidates) {
             if (runCatching { context.startActivity(intent) }.isSuccess) {
                 return

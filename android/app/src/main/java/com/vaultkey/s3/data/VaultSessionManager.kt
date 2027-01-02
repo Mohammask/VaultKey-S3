@@ -183,12 +183,12 @@ class VaultSessionManager(
         connectionObserverJob = null
 
         val previous = activeClient
-        val wasUnlockedUsb = _session.value.isUnlocked &&
-            _session.value.transportType == TransportType.USB_OTG
+        val wasUsb = _session.value.transportType == TransportType.USB_OTG
         activeClient = null
         // Closing Android UsbDeviceConnection does not emit TINYUSB_EVENT_DETACHED on ESP32-S3,
-        // so send a bounded best-effort CMD_LOCK before releasing the USB interface.
-        if (previous != null && wasUnlockedUsb) {
+        // so send a bounded best-effort CMD_LOCK(close_session=true) before releasing the USB interface,
+        // even when already LOCKED/UNINITIALIZED so the firmware resets session_ready to blinking Red.
+        if (previous != null && wasUsb) {
             runCatching {
                 withTimeoutOrNull(USB_LOCK_ON_DISCONNECT_TIMEOUT_MS) {
                     previous.lock(timeoutMs = USB_LOCK_ON_DISCONNECT_TIMEOUT_MS, closeSession = true)

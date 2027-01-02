@@ -121,6 +121,37 @@ class UsbDisconnectLifecycleTest {
     }
 
     @Test
+    fun lockedUsbDisconnectSendsCloseSessionAndBleSkipsIt() = runBlocking {
+        val usbTransport = ScriptedDongleTransport(TransportType.USB_OTG).apply {
+            helloLockState = LockState.LOCKED
+            reply(StatusCode.OK, "{}")
+        }
+        manager.connectWithTransport(usbTransport)
+        assertTrue(manager.session.value.isConnected)
+        assertFalse(manager.session.value.isUnlocked)
+
+        manager.disconnect()
+
+        assertEquals(listOf(Opcode.CMD_LOCK), usbTransport.requests.map { it.first })
+        assertEquals("""{"close_session":true}""", usbTransport.requestJson(0))
+        assertEquals(ConnectionState.Disconnected, usbTransport.connectionState.value)
+        assertFalse(manager.session.value.isConnected)
+
+        val bleTransport = ScriptedDongleTransport(TransportType.BLE).apply {
+            helloLockState = LockState.LOCKED
+        }
+        manager.connectWithTransport(bleTransport)
+        assertTrue(manager.session.value.isConnected)
+        assertFalse(manager.session.value.isUnlocked)
+
+        manager.disconnect()
+
+        assertTrue("BLE locked disconnect must not send CMD_LOCK", bleTransport.requests.isEmpty())
+        assertEquals(ConnectionState.Disconnected, bleTransport.connectionState.value)
+        assertFalse(manager.session.value.isConnected)
+    }
+
+    @Test
     fun backgroundUsbDisconnectDefaultsOffAndStaysConnected() = runBlocking {
         val viewModel = VaultViewModel(app)
         val transport = ScriptedDongleTransport(TransportType.USB_OTG)
