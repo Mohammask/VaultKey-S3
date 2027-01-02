@@ -42,6 +42,31 @@ menu "VaultKey-S3 Board & Security Configuration"
         help
             GPIO connected to the physical BOOT tactile button (GPIO 0, active-low).
 
+    config VAULTKEY_TOUCH_PAD
+        bool "Capacitive touch pad for User Presence"
+        depends on SOC_TOUCH_SENSOR_SUPPORTED
+        default n
+        help
+            Accept a touch on a bare metal pad wired to a touch-capable GPIO as an
+            alternative to pressing BOOT. The pad only confirms pending requests;
+            locking the vault still needs a 3 s BOOT press.
+
+    config VAULTKEY_TOUCH_PAD_GPIO
+        int "Touch Pad GPIO Pin"
+        depends on VAULTKEY_TOUCH_PAD
+        range 1 14
+        default 1
+
+    config VAULTKEY_TOUCH_PAD_THRESHOLD_PERCENT
+        int "Touch Pad threshold (% above the untouched level)"
+        depends on VAULTKEY_TOUCH_PAD
+        range 1 200
+        default 50
+        help
+            Lower values are more sensitive. The default suits a bare metal pad, where a
+            finger typically adds 150-250%. Handling the board can add 10-35%, so avoid
+            low values. A pad behind plastic is usually too weak to tell apart from that.
+
     config VAULTKEY_AUTO_LOCK_SEC
         int "Vault Auto-Lock Inactivity Timeout (seconds)"
         range 30 3600

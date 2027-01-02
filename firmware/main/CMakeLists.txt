@@ -13,6 +13,7 @@ idf_component_register(
         "src/vk_ctaphid.c"
         "src/vk_ble.c"
         "src/vk_ux.c"
+        "src/vk_touch_pad.c"
         "src/vk_cmd_handler.c"
     INCLUDE_DIRS
         "."
@@ -22,6 +23,7 @@ idf_component_register(
         bt
         mbedtls
         driver
+        esp_driver_touch_sens
         esp_timer
         esp_psram
         esp_hw_support

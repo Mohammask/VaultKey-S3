@@ -8,6 +8,9 @@ ESP-IDF firmware for the **ESP32-S3 SuperMini (`ESP32-S3FH4R2`)** hardware passw
 - **BOOT Button:** `GPIO 0` (active-low; short press confirms FIDO2 User Presence or opt-in Auto-Type, 3 s hold locks the vault immediately)
 - **Onboard LED:** `GPIO 48` (WS2812 RGB by default; configurable via `idf.py menuconfig -> VaultKey-S3 Board & Security Configuration` for single-color GPIO LEDs)
 
+### Optional touch pad
+`CONFIG_VAULTKEY_TOUCH_PAD=y` accepts a touch on a bare metal pad (for example a coin soldered to `GPIO 1`) as an alternative to pressing `BOOT`. It only approves pending requests; locking still needs a 3 s `BOOT` press. Keep the pad untouched while plugging in, because the untouched level is measured at startup. If it reacts too easily, raise `CONFIG_VAULTKEY_TOUCH_PAD_THRESHOLD_PERCENT`.
+
 ## Partition Layout (`partitions.csv`)
 | Partition | Type / SubType | Offset | Size | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
