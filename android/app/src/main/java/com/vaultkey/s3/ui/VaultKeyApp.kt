@@ -119,6 +119,8 @@ fun VaultKeyApp(
         viewModel.clearSystemPickerFlag()
         if (uri != null) {
             viewModel.writePendingExportToUri(uri)
+        } else {
+            viewModel.clearPendingExport()
         }
     }
 

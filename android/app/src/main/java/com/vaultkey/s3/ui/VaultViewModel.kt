@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vaultkey.s3.VaultKeyApplication
 import com.vaultkey.s3.crypto.BiometricKeyStoreManager
+import com.vaultkey.s3.crypto.CryptoPrimitives
 import com.vaultkey.s3.data.AppPreferences
 import com.vaultkey.s3.data.ClipboardCountdownState
 import com.vaultkey.s3.data.ThemeMode
@@ -267,6 +268,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     cardTotpLoopJob?.cancel()
                     cardTotpLoopJob = null
                     totpCache.clear()
+                    clearPendingExport()
                     _uiState.update {
                         val desyncErr = (snap.connectionState as? ConnectionState.Error)?.message
                         it.copy(
@@ -1404,6 +1406,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }.onSuccess { (bytes, sha256) ->
+                if (!sessionState.value.isUnlocked) {
+                    CryptoPrimitives.zeroize(bytes)
+                    _uiState.update { it.copy(backupState = BackupTransferState(inProgress = false)) }
+                    return@onSuccess
+                }
                 _uiState.update {
                     it.copy(
                         pendingExportBytes = bytes,
@@ -1428,30 +1435,50 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearPendingExport() {
+        var previous: ByteArray? = null
+        _uiState.update { state ->
+            previous = state.pendingExportBytes
+            if (state.pendingExportBytes != null) {
+                state.copy(pendingExportBytes = null)
+            } else {
+                state
+            }
+        }
+        CryptoPrimitives.zeroize(previous)
+    }
+
     fun writePendingExportToUri(uri: Uri) {
-        val bytes = _uiState.value.pendingExportBytes ?: return
+        var bytes: ByteArray? = null
+        _uiState.update { state ->
+            bytes = state.pendingExportBytes
+            state.copy(pendingExportBytes = null)
+        }
+        val payload = bytes ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(bytes)
-                        stream.flush()
-                    } ?: error("Unable to open output stream")
+            try {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        app.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(payload)
+                            stream.flush()
+                        } ?: error("Unable to open output stream")
+                    }
+                }.onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            statusBanner = "Encrypted backup saved (${payload.size} bytes) • Ready to clone to Unit 2"
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            errorBanner = err.message ?: "Failed to save backup file"
+                        )
+                    }
                 }
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        pendingExportBytes = null,
-                        statusBanner = "Encrypted backup saved (${bytes.size} bytes) • Ready to clone to Unit 2"
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        pendingExportBytes = null,
-                        errorBanner = err.message ?: "Failed to save backup file"
-                    )
-                }
+            } finally {
+                CryptoPrimitives.zeroize(payload)
             }
         }
     }
@@ -1597,6 +1624,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         stopBleScan()
         entryLoadJob?.cancel()
         cardTotpLoopJob?.cancel()
+        clearPendingExport()
         super.onCleared()
     }
 }

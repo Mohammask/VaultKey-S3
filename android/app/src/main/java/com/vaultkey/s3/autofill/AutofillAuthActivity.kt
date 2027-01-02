@@ -164,12 +164,26 @@ class AutofillAuthActivity : FragmentActivity() {
         var showAllUnmatched by remember { mutableStateOf(false) }
 
         // If the user already selected a specific unlocked entry from the Autofill dropdown/inline chip,
-        // fetch it on demand from the ESP32-S3 immediately and return.
+        // re-verify it still matches this request before fetching and returning credentials.
         LaunchedEffect(requestedEntryId, session.isUnlocked) {
             if (requestedEntryId > 0 && session.isUnlocked) {
+                val currentMatches = app.sessionManager.findAutofillMatches(
+                    webDomain = webDomain,
+                    packageName = matchPackage,
+                    isTrustedBrowser = isTrustedBrowser
+                )
+                if (!canAutoFetchRequestedEntry(requestedEntryId, currentMatches)) {
+                    return@LaunchedEffect
+                }
                 isBusy = true
                 runCatching { app.sessionManager.getEntryDetail(requestedEntryId) }
-                    .onSuccess(onCredentialFetched)
+                    .onSuccess { detail ->
+                        if (matchesEntryTarget(detail.domain, detail.pkg, webDomain, matchPackage, isTrustedBrowser)) {
+                            onCredentialFetched(detail)
+                        } else {
+                            isBusy = false
+                        }
+                    }
                     .onFailure {
                         isBusy = false
                         errorMessage = it.message ?: "Failed to fetch credential from VaultKey-S3"
@@ -428,5 +442,29 @@ class AutofillAuthActivity : FragmentActivity() {
         const val EXTRA_IS_TRUSTED_BROWSER = "extra_is_trusted_browser"
         const val EXTRA_USERNAME_ID = "extra_username_id"
         const val EXTRA_PASSWORD_ID = "extra_password_id"
+
+        internal fun canAutoFetchRequestedEntry(
+            requestedEntryId: Int,
+            matches: List<VaultEntrySummary>
+        ): Boolean = requestedEntryId > 0 && matches.any { it.id == requestedEntryId }
+
+        internal fun matchesEntryTarget(
+            entryDomain: String,
+            entryPkg: String,
+            webDomain: String?,
+            packageName: String?,
+            isTrustedBrowser: Boolean
+        ): Boolean {
+            return if (isTrustedBrowser) {
+                !webDomain.isNullOrBlank() &&
+                    DomainMatcher.matchesDomain(targetRaw = webDomain, entryRaw = entryDomain)
+            } else {
+                val normalizedPkg = packageName?.lowercase()?.trim().orEmpty()
+                val normalizedEntryPkg = entryPkg.lowercase().trim()
+                normalizedPkg.isNotEmpty() &&
+                    normalizedEntryPkg.isNotEmpty() &&
+                    normalizedPkg == normalizedEntryPkg
+            }
+        }
     }
 }

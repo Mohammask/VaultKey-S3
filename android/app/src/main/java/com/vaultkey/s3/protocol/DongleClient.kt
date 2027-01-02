@@ -406,6 +406,9 @@ class DongleClient(
         onAwaitingBootTouch: (() -> Unit)? = null
     ): String {
         require(encryptedBlob.isNotEmpty()) { "Backup file is empty" }
+        require(encryptedBlob.size <= ProtocolConstants.MAX_BACKUP_SIZE) {
+            "Backup file exceeds ${ProtocolConstants.MAX_BACKUP_SIZE / 1024} KB limit"
+        }
         val sha256 = sha256Hex(encryptedBlob)
         sendCommandRaw(
             opcode = Opcode.CMD_IMPORT_BEGIN,

@@ -212,4 +212,21 @@ class BackupSizeCapTest {
             assertEquals(max + 1, stream.bytesRead)
         }
     }
+
+    @Test
+    fun importRejectsOversizedBlobBeforeSendingImportBegin() = runBlocking {
+        val transport = ScriptedDongleTransport()
+        val client = DongleClient(transport)
+        client.connectAndHandshake()
+
+        val oversized = ByteArray(ProtocolConstants.MAX_BACKUP_SIZE + 1) { 1 }
+        try {
+            client.importEncryptedVault(oversized)
+            fail("Expected IllegalArgumentException for oversized import blob")
+        } catch (e: IllegalArgumentException) {
+            assertTrue("Unexpected message: ${e.message}", e.message?.contains("512 KB") == true)
+        }
+        assertTrue("CMD_IMPORT_BEGIN must not be sent for oversized blob", transport.requests.isEmpty())
+        client.disconnect()
+    }
 }

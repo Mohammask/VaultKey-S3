@@ -70,19 +70,21 @@ object AssistStructureParser {
                 ?: usernameCandidates.firstOrNull()
         }
 
-        // Password node's ancestor domain is authoritative; never borrow a sibling node's domain.
+        // Password node's ancestor domain is authoritative; never borrow a sibling or domainless field.
         val targetDomain: String?
         val targetScheme: String?
         val finalUsernameId: AutofillId?
         if (chosenPassword != null) {
             targetDomain = chosenPassword.webDomain
             targetScheme = chosenPassword.webScheme
-            val pwdParsed = DomainMatcher.parseDomain(chosenPassword.webDomain, chosenPassword.webScheme)
-            val userParsed = DomainMatcher.parseDomain(chosenUsername?.webDomain, chosenUsername?.webScheme)
             finalUsernameId = if (
                 chosenUsername != null &&
-                chosenUsername.webDomain != null &&
-                !DomainMatcher.sameTarget(pwdParsed, userParsed)
+                !isUsernameTargetCompatible(
+                    passwordDomain = chosenPassword.webDomain,
+                    passwordScheme = chosenPassword.webScheme,
+                    usernameDomain = chosenUsername.webDomain,
+                    usernameScheme = chosenUsername.webScheme
+                )
             ) {
                 null
             } else {
@@ -101,6 +103,18 @@ object AssistStructureParser {
             usernameId = finalUsernameId,
             passwordId = chosenPassword?.id
         )
+    }
+
+    internal fun isUsernameTargetCompatible(
+        passwordDomain: String?,
+        passwordScheme: String?,
+        usernameDomain: String?,
+        usernameScheme: String?
+    ): Boolean {
+        if (passwordDomain == null && usernameDomain == null) return true
+        val pwdParsed = DomainMatcher.parseDomain(passwordDomain, passwordScheme) ?: return false
+        val userParsed = DomainMatcher.parseDomain(usernameDomain, usernameScheme) ?: return false
+        return DomainMatcher.sameTarget(pwdParsed, userParsed)
     }
 
     private fun traverse(
